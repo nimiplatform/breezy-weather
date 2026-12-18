@@ -1,0 +1,241 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light dark;
+  --bw-font-sans: 'Inter', 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --bw-sky-start: #3b82f6;
+  --bw-sky-mid: #60a5fa;
+  --bw-sky-end: #dbeafe;
+  --bw-hero-fg: #0f172a;
+  --bw-hero-muted: #334155;
+  --bw-glass-bg: rgba(255, 255, 255, 0.72);
+  --bw-glass-subtle: rgba(255, 255, 255, 0.52);
+  --bw-glass-border: rgba(255, 255, 255, 0.62);
+  --bw-glass-shadow: 0 12px 32px -12px rgba(15, 23, 42, 0.14);
+  --bw-text: #0f172a;
+  --bw-text-secondary: #334155;
+  --bw-text-muted: #64748b;
+  --bw-accent: #0284c7;
+  --bw-accent-strong: #0369a1;
+  --bw-accent-soft: rgba(2, 132, 199, 0.14);
+  --bw-drawer-bg: #f8fafc;
+  --bw-drawer-border: rgba(148, 163, 184, 0.35);
+}
+
+/* Dynamic Atmospheric Sky Themes — Light Surface Tone (adapted from Breezy Weather drawables) */
+.bw-sky-clear-day {
+  --bw-sky-start: #4a90d9;
+  --bw-sky-mid: #8ec5f0;
+  --bw-sky-end: #fef3df;
+  --bw-hero-fg: #0c1f38;
+  --bw-hero-muted: #1e3a5f;
+  --bw-accent: #d97706;
+  --bw-accent-strong: #b45309;
+  --bw-accent-soft: rgba(245, 158, 11, 0.16);
+}
+
+.bw-sky-partly-cloudy {
+  --bw-sky-start: #5b9bd5;
+  --bw-sky-mid: #9fc5e8;
+  --bw-sky-end: #ebf4fb;
+  --bw-hero-fg: #0f243d;
+  --bw-hero-muted: #284b6e;
+  --bw-accent: #0284c7;
+  --bw-accent-strong: #0369a1;
+  --bw-accent-soft: rgba(2, 132, 199, 0.15);
+}
+
+.bw-sky-cloudy,
+.bw-sky-fog {
+  --bw-sky-start: #94a7b8;
+  --bw-sky-mid: #c5d0db;
+  --bw-sky-end: #ebeef5;
+  --bw-hero-fg: #18232e;
+  --bw-hero-muted: #3d4f61;
+  --bw-accent: #475569;
+  --bw-accent-strong: #334155;
+  --bw-accent-soft: rgba(71, 85, 105, 0.14);
+}
+
+.bw-sky-rain,
+.bw-sky-thunder {
+  --bw-sky-start: #6887a8;
+  --bw-sky-mid: #91abc4;
+  --bw-sky-end: #cdd7eb;
+  --bw-hero-fg: #0f1d33;
+  --bw-hero-muted: #293e5c;
+  --bw-accent: #2563eb;
+  --bw-accent-strong: #1d4ed8;
+  --bw-accent-soft: rgba(37, 99, 235, 0.16);
+}
+
+.bw-sky-snow {
+  --bw-sky-start: #8fa3b4;
+  --bw-sky-mid: #d6e1ea;
+  --bw-sky-end: #f1f6fa;
+  --bw-hero-fg: #102436;
+  --bw-hero-muted: #385168;
+  --bw-accent: #0ea5e9;
+  --bw-accent-strong: #0369a1;
+  --bw-accent-soft: rgba(14, 165, 233, 0.15);
+}
+
+/* Clear Night always adopts Breezy Weather's serene indigo night palette */
+.bw-sky-clear-night {
+  --bw-sky-start: #141a46;
+  --bw-sky-mid: #2f3e9e;
+  --bw-sky-end: #4e59ae;
+  --bw-hero-fg: #f8fafc;
+  --bw-hero-muted: #cbd5e1;
+  --bw-glass-bg: rgba(15, 23, 56, 0.56);
+  --bw-glass-subtle: rgba(15, 23, 56, 0.38);
+  --bw-glass-border: rgba(165, 180, 252, 0.24);
+  --bw-glass-shadow: 0 14px 36px -14px rgba(2, 6, 23, 0.52);
+  --bw-text: #f8fafc;
+  --bw-text-secondary: #e2e8f0;
+  --bw-text-muted: #a5b4fc;
+  --bw-accent: #818cf8;
+  --bw-accent-strong: #a5b4fc;
+  --bw-accent-soft: rgba(129, 140, 248, 0.22);
+  --bw-drawer-bg: #0f172a;
+  --bw-drawer-border: rgba(129, 140, 248, 0.25);
+}
+
+/* Dark Surface Tone Overrides (surface_tone: auto / dark) */
+.bw-theme-dark {
+  --bw-glass-bg: rgba(15, 23, 42, 0.64);
+  --bw-glass-subtle: rgba(15, 23, 42, 0.44);
+  --bw-glass-border: rgba(148, 163, 184, 0.22);
+  --bw-glass-shadow: 0 14px 36px -12px rgba(2, 6, 23, 0.55);
+  --bw-text: #f1f5f9;
+  --bw-text-secondary: #cbd5e1;
+  --bw-text-muted: #94a3b8;
+  --bw-hero-fg: #f8fafc;
+  --bw-hero-muted: #cbd5e1;
+  --bw-drawer-bg: #0f172a;
+  --bw-drawer-border: rgba(148, 163, 184, 0.24);
+}
+
+.bw-theme-dark.bw-sky-clear-day {
+  --bw-sky-start: #1e3358;
+  --bw-sky-mid: #2a4a7f;
+  --bw-sky-end: #1c2438;
+  --bw-accent: #fbbf24;
+  --bw-accent-strong: #fcd34d;
+  --bw-accent-soft: rgba(251, 191, 36, 0.2);
+}
+
+.bw-theme-dark.bw-sky-partly-cloudy {
+  --bw-sky-start: #1d2e4c;
+  --bw-sky-mid: #314b70;
+  --bw-sky-end: #1b2434;
+  --bw-accent: #38bdf8;
+  --bw-accent-strong: #7dd3fc;
+  --bw-accent-soft: rgba(56, 189, 248, 0.2);
+}
+
+.bw-theme-dark.bw-sky-cloudy,
+.bw-theme-dark.bw-sky-fog {
+  --bw-sky-start: #1f242c;
+  --bw-sky-mid: #3a4450;
+  --bw-sky-end: #202630;
+  --bw-accent: #94a3b8;
+  --bw-accent-strong: #cbd5e1;
+  --bw-accent-soft: rgba(148, 163, 184, 0.2);
+}
+
+.bw-theme-dark.bw-sky-rain,
+.bw-theme-dark.bw-sky-thunder {
+  --bw-sky-start: #182552;
+  --bw-sky-mid: #2e3b5c;
+  --bw-sky-end: #1a2033;
+  --bw-accent: #60a5fa;
+  --bw-accent-strong: #93c5fd;
+  --bw-accent-soft: rgba(96, 165, 250, 0.22);
+}
+
+.bw-theme-dark.bw-sky-snow {
+  --bw-sky-start: #232c3d;
+  --bw-sky-mid: #3a4a5e;
+  --bw-sky-end: #212b38;
+  --bw-accent: #7dd3fc;
+  --bw-accent-strong: #bae6fd;
+  --bw-accent-soft: rgba(125, 211, 252, 0.2);
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+  margin: 0;
+  padding: 0;
+  font-family: var(--bw-font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+.bw-sky-canvas {
+  background: linear-gradient(
+    180deg,
+    var(--bw-sky-start) 0%,
+    var(--bw-sky-mid) 44%,
+    var(--bw-sky-end) 100%
+  );
+  color: var(--bw-text);
+  transition: background 450ms ease, color 250ms ease;
+}
+
+.bw-glass-card {
+  background: var(--bw-glass-bg);
+  border: 1px solid var(--bw-glass-border);
+  box-shadow: var(--bw-glass-shadow);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
+
+.bw-glass-subtle {
+  background: var(--bw-glass-subtle);
+  border: 1px solid var(--bw-glass-border);
+}
+
+.bw-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes bw-rain-drift {
+  0% {
+    transform: translate3d(0, -14px, 0);
+    opacity: 0.2;
+  }
+  50% {
+    opacity: 0.45;
+  }
+  100% {
+    transform: translate3d(-12px, 28px, 0);
+    opacity: 0.05;
+  }
+}
+
+@keyframes bw-twinkle {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 0.95;
+  }
+}
+
+.bw-rain-layer {
+  animation: bw-rain-drift 2.4s linear infinite;
+}
+
+.bw-star-twinkle {
+  animation: bw-twinkle 4.2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bw-rain-layer,
+  .bw-star-twinkle {
+    animation: none;
+  }
+}
