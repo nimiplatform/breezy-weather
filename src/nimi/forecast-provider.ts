@@ -20,7 +20,7 @@ import type { BreezyWeatherState, CityWeather, TempUnit } from '@/core/types';
 export const BREEZY_FORECAST_INTEGRATION_ID =
   'io.github.nimiplatform.breezy_weather.forecast.v1';
 export const BREEZY_FORECAST_DISPLAY_NAME =
-  'Breezy Weather · Local Forecasts & Saved Locations';
+  'Breezy Weather (Open-Meteo) · Live Forecasts & Saved Locations';
 export const BREEZY_FORECAST_GET_CURRENT_OP = 'forecast.get_current';
 export const BREEZY_FORECAST_LIST_LOCATIONS_OP = 'forecast.list_locations';
 
@@ -49,15 +49,16 @@ export interface ForecastGetCurrentOutput {
   readonly pressureHpa: number;
   readonly uvIndex: number;
   readonly uvLevel: string;
-  readonly aqi: number;
-  readonly aqiLevel: string;
+  readonly aqi: number | null;
+  readonly aqiLevel: string | null;
   readonly sunriseTime: string;
   readonly sunsetTime: string;
   readonly goldenHourEvening: string;
   readonly next6hMaxPrecipProb: number;
   readonly activeAlertCount: number;
   readonly savedPlanCount: number;
-  readonly dataSource: string;
+  readonly dataSource: 'open-meteo';
+  readonly lastSyncedIso: string;
 }
 
 export interface ForecastListLocationsInput {
@@ -75,15 +76,18 @@ export interface ExportedLocationSummary {
   readonly condition: string;
   readonly conditionLabel: string;
   readonly tempC: number;
-  readonly aqi: number;
+  readonly aqi: number | null;
   readonly uvIndex: number;
   readonly activeAlertCount: number;
   readonly savedPlanCount: number;
   readonly isActive: boolean;
+  readonly dataSource: 'open-meteo';
+  readonly lastSyncedIso: string;
 }
 
 export interface ForecastListLocationsOutput {
   readonly totalLocations: number;
+  readonly liveSyncedLocations: number;
   readonly activeCityId: string;
   readonly locations: readonly ExportedLocationSummary[];
 }
@@ -120,15 +124,16 @@ const FORECAST_GET_CURRENT_OUTPUT_SCHEMA = JSON.stringify({
     pressureHpa: { type: 'integer' },
     uvIndex: { type: 'number' },
     uvLevel: { type: 'string' },
-    aqi: { type: 'integer' },
-    aqiLevel: { type: 'string' },
+    aqi: { type: ['integer', 'null'] },
+    aqiLevel: { type: ['string', 'null'] },
     sunriseTime: { type: 'string' },
     sunsetTime: { type: 'string' },
     goldenHourEvening: { type: 'string' },
     next6hMaxPrecipProb: { type: 'integer' },
     activeAlertCount: { type: 'integer' },
     savedPlanCount: { type: 'integer' },
-    dataSource: { type: 'string' },
+    dataSource: { type: 'string', const: 'open-meteo' },
+    lastSyncedIso: { type: 'string' },
   },
   required: [
     'cityId',
@@ -158,6 +163,7 @@ const FORECAST_GET_CURRENT_OUTPUT_SCHEMA = JSON.stringify({
     'activeAlertCount',
     'savedPlanCount',
     'dataSource',
+    'lastSyncedIso',
   ],
 });
 
@@ -175,6 +181,7 @@ const FORECAST_LIST_LOCATIONS_OUTPUT_SCHEMA = JSON.stringify({
   additionalProperties: false,
   properties: {
     totalLocations: { type: 'integer' },
+    liveSyncedLocations: { type: 'integer' },
     activeCityId: { type: 'string' },
     locations: {
       type: 'array',
@@ -190,11 +197,13 @@ const FORECAST_LIST_LOCATIONS_OUTPUT_SCHEMA = JSON.stringify({
           condition: { type: 'string' },
           conditionLabel: { type: 'string' },
           tempC: { type: 'number' },
-          aqi: { type: 'integer' },
+          aqi: { type: ['integer', 'null'] },
           uvIndex: { type: 'number' },
           activeAlertCount: { type: 'integer' },
           savedPlanCount: { type: 'integer' },
           isActive: { type: 'boolean' },
+          dataSource: { type: 'string', const: 'open-meteo' },
+          lastSyncedIso: { type: 'string' },
         },
         required: [
           'cityId',
@@ -211,20 +220,22 @@ const FORECAST_LIST_LOCATIONS_OUTPUT_SCHEMA = JSON.stringify({
           'activeAlertCount',
           'savedPlanCount',
           'isActive',
+          'dataSource',
+          'lastSyncedIso',
         ],
       },
     },
   },
-  required: ['totalLocations', 'activeCityId', 'locations'],
+  required: ['totalLocations', 'liveSyncedLocations', 'activeCityId', 'locations'],
 });
 
 export const BREEZY_FORECAST_OPERATIONS: readonly NimiIntegrationProviderOperation[] =
   Object.freeze([
     {
       name: BREEZY_FORECAST_GET_CURRENT_OP,
-      displayName: 'Get current city weather forecast',
+      displayName: 'Get live Open-Meteo city forecast',
       description:
-        'Return current meteorological conditions, temperature, wind, AQI, UV index, astronomy golden hour, next-6h rain risk, and alert count for the active or requested Breezy Weather city.',
+        'Return live Open-Meteo meteorological conditions, temperature, wind, AQI, UV index, golden hour, next-6h rain risk, and exact UTC sync timestamp for a synced city.',
       inputSchemaJson: FORECAST_GET_CURRENT_INPUT_SCHEMA,
       outputSchemaJson: FORECAST_GET_CURRENT_OUTPUT_SCHEMA,
       effect: 'read',
@@ -233,9 +244,9 @@ export const BREEZY_FORECAST_OPERATIONS: readonly NimiIntegrationProviderOperati
     },
     {
       name: BREEZY_FORECAST_LIST_LOCATIONS_OP,
-      displayName: 'List tracked weather locations',
+      displayName: 'List live-synced weather locations',
       description:
-        'List all saved cities in Breezy Weather along with coordinates, current temperature, weather condition, AQI, UV index, alert count, and saved trip plan count.',
+        'List saved locations that currently hold verified live Open-Meteo observations, including coordinates, temperature, AQI, UV, and UTC sync timestamp.',
       inputSchemaJson: FORECAST_LIST_LOCATIONS_INPUT_SCHEMA,
       outputSchemaJson: FORECAST_LIST_LOCATIONS_OUTPUT_SCHEMA,
       effect: 'read',
@@ -271,10 +282,15 @@ export function selectForecastCurrentPayload(
   input: ForecastGetCurrentInput = {},
 ): ForecastGetCurrentOutput {
   const city = resolveTargetCity(state, input);
+  const obs = city.observation;
+  if (!obs || obs.dataSource !== 'open-meteo') {
+    throw new Error('BREEZY_NO_LIVE_FORECAST');
+  }
+
   const unit: TempUnit = input.unit === 'C' || input.unit === 'F' ? input.unit : state.units.temp;
-  const next6 = city.hourly.slice(0, 6);
+  const next6 = obs.hourly.slice(0, 6);
   const next6hMaxPrecipProb = next6.reduce((max, h) => Math.max(max, h.precipProb), 0);
-  const activeAlertCount = city.alerts.filter((a) => !a.acknowledged).length;
+  const activeAlertCount = obs.alerts.filter((a) => !a.acknowledged).length;
   const savedPlanCount = state.savedPlans.filter((p) => p.cityId === city.id).length;
 
   return {
@@ -282,29 +298,30 @@ export function selectForecastCurrentPayload(
     name: city.name,
     region: city.region,
     country: city.country,
-    timezone: city.timezone,
-    localTimeLabel: city.localTimeLabel,
-    condition: city.condition,
-    conditionLabel: city.conditionLabel,
+    timezone: obs.timezone,
+    localTimeLabel: obs.localTimeLabel,
+    condition: obs.condition,
+    conditionLabel: obs.conditionLabel,
     unit,
-    tempC: city.currentTempC,
-    displayTemp: Number(convertTemp(city.currentTempC, unit).toFixed(1)),
-    feelsLikeC: city.feelsLikeC,
-    humidity: city.humidity,
-    windKmh: city.windKmh,
-    windDirection: degreesToCompass(city.windDeg),
-    pressureHpa: city.pressureHpa,
-    uvIndex: city.uvIndex,
-    uvLevel: getUvTier(city.uvIndex).level,
-    aqi: city.aqi.aqi,
-    aqiLevel: getAqiTier(city.aqi.aqi).level,
-    sunriseTime: city.astronomy.sunriseTime,
-    sunsetTime: city.astronomy.sunsetTime,
-    goldenHourEvening: city.astronomy.goldenHourEvening,
+    tempC: obs.currentTempC,
+    displayTemp: Number(convertTemp(obs.currentTempC, unit).toFixed(1)),
+    feelsLikeC: obs.feelsLikeC,
+    humidity: obs.humidity,
+    windKmh: obs.windKmh,
+    windDirection: degreesToCompass(obs.windDeg),
+    pressureHpa: obs.pressureHpa,
+    uvIndex: obs.uvIndex,
+    uvLevel: getUvTier(obs.uvIndex).level,
+    aqi: obs.aqi ? obs.aqi.aqi : null,
+    aqiLevel: obs.aqi ? getAqiTier(obs.aqi.aqi).level : null,
+    sunriseTime: obs.astronomy.sunriseTime,
+    sunsetTime: obs.astronomy.sunsetTime,
+    goldenHourEvening: obs.astronomy.goldenHourEvening,
     next6hMaxPrecipProb,
     activeAlertCount,
     savedPlanCount,
-    dataSource: city.dataSource,
+    dataSource: obs.dataSource,
+    lastSyncedIso: obs.lastSyncedIso,
   };
 }
 
@@ -319,9 +336,14 @@ export function selectForecastLocationsPayload(
   const limit = Math.max(1, Math.min(50, rawLimit));
   const needle = input.query?.trim().toLowerCase() ?? '';
 
-  const matched = state.cities.filter((city) => {
+  const liveCities = state.cities.filter(
+    (c): c is CityWeather & { readonly observation: NonNullable<CityWeather['observation']> } =>
+      c.observation !== null && c.observation.dataSource === 'open-meteo',
+  );
+
+  const matched = liveCities.filter((city) => {
     if (!needle) return true;
-    const hay = `${city.name} ${city.region} ${city.country} ${city.conditionLabel}`.toLowerCase();
+    const hay = `${city.name} ${city.region} ${city.country} ${city.observation.conditionLabel}`.toLowerCase();
     return hay.includes(needle);
   });
 
@@ -332,18 +354,21 @@ export function selectForecastLocationsPayload(
     country: city.country,
     latitude: city.latitude,
     longitude: city.longitude,
-    condition: city.condition,
-    conditionLabel: city.conditionLabel,
-    tempC: city.currentTempC,
-    aqi: city.aqi.aqi,
-    uvIndex: city.uvIndex,
-    activeAlertCount: city.alerts.filter((a) => !a.acknowledged).length,
+    condition: city.observation.condition,
+    conditionLabel: city.observation.conditionLabel,
+    tempC: city.observation.currentTempC,
+    aqi: city.observation.aqi ? city.observation.aqi.aqi : null,
+    uvIndex: city.observation.uvIndex,
+    activeAlertCount: city.observation.alerts.filter((a) => !a.acknowledged).length,
     savedPlanCount: state.savedPlans.filter((p) => p.cityId === city.id).length,
     isActive: city.id === state.activeCityId,
+    dataSource: city.observation.dataSource,
+    lastSyncedIso: city.observation.lastSyncedIso,
   }));
 
   return {
-    totalLocations: matched.length,
+    totalLocations: state.cities.length,
+    liveSyncedLocations: matched.length,
     activeCityId: state.activeCityId,
     locations,
   };
@@ -396,7 +421,7 @@ export async function serveBreezyForecastScope(
     integrationId: BREEZY_FORECAST_INTEGRATION_ID,
     displayName: BREEZY_FORECAST_DISPLAY_NAME,
     skill:
-      'Read current meteorological forecasts (temperature, rain risk, AQI, UV, golden hour) and list tracked cities from Breezy Weather.',
+      'Read live Open-Meteo forecasts (temperature, rain risk, AQI, UV, golden hour, sync timestamp) and list live-synced locations.',
     operations: [...BREEZY_FORECAST_OPERATIONS],
   });
 
@@ -470,10 +495,8 @@ export function resolveIntegrationProviderFromScope(
 }
 
 /**
- * Passively attaches to `<nimi-shell>` and registers
- * `io.github.nimiplatform.breezy_weather.forecast.v1` via direct `scope.client.integration`
- * whenever a connected Runtime scope is active. Never opens Nimi Center or clears
- * local weather state on disconnect.
+ * Passively attaches to `<nimi-shell>` via App Shell 0.28.0 `snapshot` (`revoked`, `view?.scope`)
+ * and serves verified live Open-Meteo forecasts only. Never clears local locations on disconnect.
  */
 export function attachBreezyForecastProvider(
   options: {
@@ -482,10 +505,9 @@ export function attachBreezyForecastProvider(
   } = {},
 ): () => void {
   const readState = options.readState ?? (() => loadBreezyState());
-  let disposed = false;
+  const controller = new AbortController();
   let activeController: AbortController | null = null;
   let activeScopeRef: NimiAppScope | null = null;
-  let boundShell: NimiShellElement | null = null;
 
   const stopCurrent = (): void => {
     activeController?.abort();
@@ -493,8 +515,10 @@ export function attachBreezyForecastProvider(
     activeScopeRef = null;
   };
 
-  const startForScope = (scope: NimiAppScope | null | undefined): void => {
-    if (disposed) return;
+  const syncFromShell = (shell: NimiShellElement): void => {
+    if (controller.signal.aborted) return;
+    const snap = shell.snapshot;
+    const scope = snap && !snap.revoked ? snap.view?.scope ?? null : null;
     if (!scope || scope.signal.aborted) {
       stopCurrent();
       return;
@@ -505,65 +529,44 @@ export function attachBreezyForecastProvider(
     const provider = resolveIntegrationProviderFromScope(scope);
     if (!provider) return;
 
-    const controller = new AbortController();
-    activeController = controller;
+    const scopeController = new AbortController();
+    activeController = scopeController;
     activeScopeRef = scope;
 
-    const onScopeAbort = () => controller.abort();
+    const onScopeAbort = () => scopeController.abort();
     scope.signal.addEventListener('abort', onScopeAbort, { once: true });
 
-    void serveBreezyForecastScope(provider, readState, controller.signal)
-      .catch(() => {
-        // Provider unavailable or integration.provide not active on this session.
-      })
+    void serveBreezyForecastScope(provider, readState, scopeController.signal)
+      .catch(() => undefined)
       .finally(() => {
         scope.signal.removeEventListener('abort', onScopeAbort);
-        if (activeController === controller) {
+        if (activeController === scopeController) {
           activeController = null;
           activeScopeRef = null;
         }
       });
   };
 
-  const onScopeChange = (event: Event): void => {
-    const detail = (event as CustomEvent<{ scope?: NimiAppScope | null }>).detail;
-    startForScope(detail?.scope ?? null);
-  };
-
-  const onDisconnected = (): void => {
-    stopCurrent();
-  };
-
-  const onRevoked = (): void => {
-    stopCurrent();
-  };
-
   const bind = (shell: NimiShellElement): void => {
-    if (disposed || boundShell === shell) return;
-    boundShell = shell;
-    shell.addEventListener('nimi:scope-change', onScopeChange);
-    shell.addEventListener('nimi:disconnected', onDisconnected);
-    shell.addEventListener('nimi:revoked', onRevoked);
-    startForScope(shell.scope);
+    if (controller.signal.aborted) return;
+    const sync = () => syncFromShell(shell);
+    shell.addEventListener('nimi:ready', sync, { signal: controller.signal });
+    shell.addEventListener('nimi:state-change', sync, { signal: controller.signal });
+    sync();
   };
 
   const immediate = options.shell ?? getNimiShell();
   if (immediate) {
     bind(immediate);
   } else if (typeof document !== 'undefined') {
-    void waitForNimiShell({ timeoutMs: 15_000 })
-      .then((shell) => bind(shell))
-      .catch(() => undefined);
+    void waitForNimiShell({ signal: controller.signal, timeoutMs: 15_000 }).then(
+      bind,
+      () => undefined,
+    );
   }
 
   return () => {
-    disposed = true;
+    controller.abort();
     stopCurrent();
-    if (boundShell) {
-      boundShell.removeEventListener('nimi:scope-change', onScopeChange);
-      boundShell.removeEventListener('nimi:disconnected', onDisconnected);
-      boundShell.removeEventListener('nimi:revoked', onRevoked);
-      boundShell = null;
-    }
   };
 }

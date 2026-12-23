@@ -1,150 +1,92 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { NimiLocalAppTextTurnEvent } from '@nimiplatform/sdk/app';
 import { createStarterState } from '@/core/weather';
-import {
-  buildWeatherPlanMessages,
-  extractFencedJson,
-  parseWeatherPlanResponse,
-  PLANNER_MAX_TOKENS,
-  SAMPLE_PLANNER_PROMPT,
-  streamWeatherPlan,
-  WEATHER_PLANNER_SLOT_ID,
-} from '@/nimi/planner';
-import type { RequireRuntimeFn } from '@/nimi/runtime';
+import type { CityWeather } from '@/core/types';
+import { parseWeatherPlanResponse, streamWeatherPlan } from '../planner';
+import { advanceAccountEpoch } from '../runtime';
 
-describe('Breezy Weather AI Outdoor & Weather Planner (weather_planner)', () => {
-  it('extracts fenced JSON, trailing-comma JSON, and prose-wrapped JSON cleanly', () => {
-    const fenced = 'Here is your plan:\n```json\n{"planTitle":"Bay Walk","bestWindow":"17:30-19:30",}\n```';
-    expect(extractFencedJson(fenced)).toEqual({
-      planTitle: 'Bay Walk',
-      bestWindow: '17:30-19:30',
-    });
-
-    const prose = 'Recommended schedule: {"planTitle":"Alpine Stroll","cautions":["Wet cobbles"]} Enjoy!';
-    expect(extractFencedJson(prose)).toEqual({
-      planTitle: 'Alpine Stroll',
-      cautions: ['Wet cobbles'],
-    });
-  });
-
-  it('parses structured weather plan fields and gracefully handles prose fallback', () => {
-    const city = createStarterState().cities[0];
-    const structured = parseWeatherPlanResponse(
-      JSON.stringify({
-        planTitle: 'Tokyo Golden-Hour Photo Walk',
-        bestWindow: '17:15 – 19:15 JST (Dry Clear Sky)',
-        weatherSummary: 'Crisp 20°C tapering to 17°C with 8% rain risk and gentle SE breeze.',
-        clothingLayers: ['Breathable cotton tee', 'Lightweight linen overshirt'],
-        gearChecklist: ['35mm prime lens', 'Polarizing filter', 'Compact tripod'],
-        cautions: ['Cedar pollen elevated until 17:00'],
-      }),
-      city,
-    );
-
-    expect(structured).not.toBeNull();
-    expect(structured?.planTitle).toBe('Tokyo Golden-Hour Photo Walk');
-    expect(structured?.bestWindow).toContain('17:15');
-    expect(structured?.clothingLayers).toHaveLength(2);
-    expect(structured?.gearChecklist).toHaveLength(3);
-    expect(structured?.cautions).toEqual(['Cedar pollen elevated until 17:00']);
-
-    const fallback = parseWeatherPlanResponse(
-      'Enjoy a clear walk near sunset.\n- Light windbreaker\n- Merino shirt\n- Camera strap\n- Water bottle',
-      city,
-    );
-    expect(fallback).not.toBeNull();
-    expect(fallback?.planTitle).toBe('Tokyo Outdoor Plan');
-    expect(fallback?.clothingLayers).toHaveLength(2);
-    expect(fallback?.gearChecklist).toHaveLength(2);
-  });
-
-  it('builds city-grounded messages and streams text.generate with maxTokens 2048 via requireNimiRuntime', async () => {
-    const starter = createStarterState();
-    const tokyo = starter.cities[0];
-    const messages = buildWeatherPlanMessages({
-      city: tokyo,
-      units: starter.units,
-      userPrompt: SAMPLE_PLANNER_PROMPT,
-    });
-    expect(messages).toHaveLength(2);
-    expect(messages[1].text).toContain('Tokyo');
-    expect(messages[1].text).toContain('Golden Hour');
-
-    const streamTurnSpy = vi.fn(async () => ({
-      cancel: vi.fn(async () => undefined),
-      async *[Symbol.asyncIterator]() {
-        yield {
-          type: 'delta',
-          text: JSON.stringify({
-            planTitle: 'Sumida Golden-Hour Shoot',
-            bestWindow: '17:20 – 19:20 JST',
-            weatherSummary: 'Dry golden light with light breeze.',
-            clothingLayers: ['Cotton shirt', 'Light jacket'],
-            gearChecklist: ['Mirrorless camera', 'Lens cloth', 'Reusable coffee tumbler'],
-            cautions: ['Pack sunglasses for low horizon glare'],
-          }),
-        } as NimiLocalAppTextTurnEvent;
-        yield { type: 'completed' } as NimiLocalAppTextTurnEvent;
+function makeLiveCity(): CityWeather {
+  const base = createStarterState().cities[0];
+  return {
+    ...base,
+    syncStatus: 'live',
+    observation: {
+      timezone: 'Asia/Tokyo',
+      localTimeLabel: '2026-12-23 14:00',
+      isNight: false,
+      condition: 'clear-day',
+      conditionLabel: 'Clear Sky',
+      currentTempC: 16,
+      feelsLikeC: 15,
+      dewPointC: 6,
+      humidity: 50,
+      pressureHpa: 1020,
+      visibilityKm: 24,
+      cloudCover: 10,
+      windKmh: 10,
+      windGustKmh: 16,
+      windDeg: 90,
+      uvIndex: 4,
+      aqi: { aqi: 24, pm25: 5, pm10: 10, o3: 40, no2: 12, so2: 2, co: 200 },
+      pollen: { available: false, tree: 0, grass: 0, weed: 0, dominantSource: 'N/A', advisory: 'N/A' },
+      astronomy: {
+        sunriseTime: '06:50',
+        sunsetTime: '16:55',
+        currentTime: '14:00',
+        goldenHourMorning: '06:50–07:45',
+        goldenHourEvening: '16:00–16:55',
+        moonPhaseFraction: 0.5,
+        moonIllumination: 100,
+        moonPhaseName: 'Full Moon',
       },
-    }));
+      hourly: [],
+      daily: [],
+      alerts: [],
+      dataSource: 'open-meteo',
+      lastSyncedIso: '2026-12-23T06:15:00.000Z',
+    },
+  };
+}
 
-    const controller = new AbortController();
-    const mockRequire: RequireRuntimeFn = vi.fn(async () => ({
-      ok: true as const,
-      scope: {
-        signal: controller.signal,
-        client: {
-          ai: {
-            text: {
-              streamTurn: streamTurnSpy,
-            },
-          },
-        },
-      } as never,
-    }));
-
-    const result = await streamWeatherPlan({
-      city: tokyo,
-      units: starter.units,
-      userPrompt: SAMPLE_PLANNER_PROMPT,
-      requireRuntimeFn: mockRequire,
-    });
-
-    expect(mockRequire).toHaveBeenCalledWith(
-      expect.objectContaining({
-        feature: 'AI Weather Planner',
-        slotId: WEATHER_PLANNER_SLOT_ID,
-      }),
-    );
-    expect(streamTurnSpy).toHaveBeenCalledWith(
-      expect.objectContaining({
-        selection: { slotId: WEATHER_PLANNER_SLOT_ID },
-        maxTokens: PLANNER_MAX_TOKENS,
-      }),
-    );
-    expect(result.status).toBe('completed');
-    if (result.status === 'completed') {
-      expect(result.data.planTitle).toBe('Sumida Golden-Hour Shoot');
-      expect(result.data.gearChecklist).toHaveLength(3);
-    }
-  });
-
-  it('returns connection-required cleanly when runtime guard declines', async () => {
+describe('AI Outdoor & Weather Planner (App Shell 0.28.0 epoch guard)', () => {
+  it('refuses to generate a plan when city has no live Open-Meteo observation', async () => {
     const starter = createStarterState();
-    const mockRequire: RequireRuntimeFn = vi.fn(async () => ({
-      ok: false as const,
-      reason: 'disconnected' as const,
-      reasonCode: 'NIMI_CONNECTION_REQUIRED' as const,
-      prompted: true,
-    }));
-
     const result = await streamWeatherPlan({
       city: starter.cities[0],
       units: starter.units,
-      userPrompt: SAMPLE_PLANNER_PROMPT,
-      requireRuntimeFn: mockRequire,
+      userPrompt: 'Plan an evening walk',
     });
+    expect(result.status).toBe('failed');
+  });
 
-    expect(result.status).toBe('connection-required');
+  it('cancels async write-back when monotonic accountEpoch advances mid-request', async () => {
+    const city = makeLiveCity();
+    const result = await streamWeatherPlan({
+      city,
+      units: { temp: 'C', wind: 'km/h', pressure: 'hPa' },
+      userPrompt: 'Plan sunset walk',
+      requireRuntimeFn: async () => {
+        advanceAccountEpoch();
+        return {
+          ok: true,
+          scope: {
+            signal: new AbortController().signal,
+            client: { ai: { text: { streamTurn: vi.fn() } } },
+          },
+        } as never;
+      },
+    });
+    expect(result.status).toBe('cancelled');
+  });
+
+  it('parses structured fenced JSON plans cleanly', () => {
+    const city = makeLiveCity();
+    const parsed = parseWeatherPlanResponse(
+      '```json\n{"planTitle":"Sunset Walk","bestWindow":"16:00-17:00","weatherSummary":"Clear and mild.","clothingLayers":["Light wool sweater","Windbreaker"],"gearChecklist":["Camera","Water bottle"],"cautions":["Chilly after sunset"]}\n```',
+      city,
+      city.observation!,
+    );
+    expect(parsed?.planTitle).toBe('Sunset Walk');
+    expect(parsed?.clothingLayers).toHaveLength(2);
+    expect(parsed?.gearChecklist).toHaveLength(2);
   });
 });

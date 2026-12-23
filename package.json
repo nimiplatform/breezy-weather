@@ -4,9 +4,13 @@
   "private": true,
   "type": "module",
   "license": "LGPL-3.0-only",
-  "description": "Breezy Weather — Serene, local-first meteorological observatory with dynamic sky themes, 24-hour temperature and precipitation curves, 10-day range forecasts, AQI/UV/pollen/wind/sun-moon horizon SVG charts, optional Open-Meteo live sync, JSON/CSV weather log export/import, cross-app forecast integration, and an on-demand AI Outdoor & Weather Planner adapted for Nimi.",
+  "description": "Breezy Weather (Nimi Open-Meteo Edition) — Independent open-data meteorological client powered by live Open-Meteo forecast, air-quality, and geocoding APIs, with multi-location tracking, explicit sync timestamps, JSON/CSV archive export, cross-app forecast integration, and an on-demand Nimi AI Outdoor & Weather Planner.",
   "author": "Breezy Weather contributors (breezy-weather/breezy-weather); Nimi adaptation contributors",
   "homepage": "https://github.com/nimiplatform/breezy-weather",
+  "engines": {
+    "node": ">=24.24.0 <25.0.0",
+    "pnpm": ">=10.34.9"
+  },
   "scripts": {
     "dev": "nimi-app dev --shell electron",
     "dev:shell": "nimi-app dev",
@@ -14,6 +18,7 @@
     "dev:web": "node ./node_modules/vite/bin/vite.js --host 127.0.0.1 --port 4519 --strictPort",
     "build": "vite build --base=./",
     "build:web": "vite build --mode web --base=/",
+    "build:web:release": "vite build --mode web-release",
     "test": "vitest run",
     "test:app": "vitest run",
     "typecheck": "tsc --noEmit",
@@ -22,28 +27,28 @@
     "pack": "nimi-app pack"
   },
   "dependencies": {
-    "@nimiplatform/app-shell": "^0.26.0",
-    "@nimiplatform/sdk": "^0.26.0",
-    "lucide-react": "^0.469.0",
+    "@nimiplatform/app-shell": "^0.28.0",
+    "@nimiplatform/sdk": "^0.27.1",
+    "lucide-react": "^0.487.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
   },
   "devDependencies": {
-    "@nimiplatform/app-tools": "^0.17.0",
+    "@nimiplatform/app-tools": "^0.18.1",
     "@nimiplatform/nimi-coding": "^0.7.1",
-    "@tailwindcss/vite": "^4.1.14",
+    "@tailwindcss/vite": "^4.3.5",
     "@testing-library/jest-dom": "^6.6.3",
     "@testing-library/react": "^16.1.0",
     "@testing-library/user-event": "^14.5.2",
-    "@types/node": "^22.10.0",
+    "@types/node": "^24.19.2",
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
-    "@vitejs/plugin-react": "^4.3.4",
+    "@vitejs/plugin-react": "^6.2.1",
     "jsdom": "^25.0.1",
-    "tailwindcss": "^4.1.14",
-    "typescript": "^5.7.3",
-    "vite": "^6.4.6",
-    "vitest": "^3.1.1"
+    "tailwindcss": "^4.3.5",
+    "typescript": "^5.9.2",
+    "vite": "^8.4.5",
+    "vitest": "^4.1.12"
   },
   "packageManager": "pnpm@10.34.9"
 }

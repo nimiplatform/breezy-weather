@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
   Bookmark,
+  CloudOff,
   CloudSun,
+  Clock,
   Droplets,
   Eye,
   Gauge,
@@ -34,7 +36,7 @@ import type {
 } from '@/core/types';
 import { attachBreezyForecastProvider } from '@/nimi/forecast-provider';
 import type { WeatherPlanDraft } from '@/nimi/planner';
-import { startPassiveNimiLifecycleObserver } from '@/nimi/runtime';
+import { createPassiveNimiLifecycleController } from '@/nimi/runtime';
 import { AiPlannerDrawer } from './components/AiPlannerDrawer';
 import { AlertsAndPlansPanel } from './components/AlertsAndPlansPanel';
 import { AtmosphericMetricsGrid } from './components/AtmosphericMetricsGrid';
@@ -50,6 +52,8 @@ function detectSystemDark(): boolean {
   return window.matchMedia('(prefers-color-scheme: dark)').matches;
 }
 
+const AUTO_REFRESH_AGE_MS = 15 * 60 * 1000;
+
 export default function App() {
   const [state, setState] = useState<BreezyWeatherState>(() => loadBreezyState());
   const [systemDark, setSystemDark] = useState<boolean>(() => detectSystemDark());
@@ -62,12 +66,10 @@ export default function App() {
   const stateRef = useRef(state);
   stateRef.current = state;
 
-  // Persist locally on every state update
   useEffect(() => {
     saveBreezyState(state);
   }, [state]);
 
-  // Track OS prefers-color-scheme for `surface_tone: auto`
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
@@ -76,15 +78,19 @@ export default function App() {
     return () => mq.removeEventListener?.('change', onChange);
   }, []);
 
-  // Passive Nimi lifecycle observer & cross-app forecast provider (zero startup prompts)
+  // Passive App Shell 0.28.0 lifecycle & live-gated forecast integration provider
   useEffect(() => {
-    const stopLifecycle = startPassiveNimiLifecycleObserver();
+    const lifecycle = createPassiveNimiLifecycleController({
+      onAccountSessionCleared: () => {
+        setAiDrawerOpen(false);
+      },
+    });
     const stopProvider = attachBreezyForecastProvider({
       readState: () => stateRef.current,
     });
     return () => {
       stopProvider();
-      stopLifecycle();
+      lifecycle.dispose();
     };
   }, []);
 
@@ -93,14 +99,65 @@ export default function App() {
     [state.cities, state.activeCityId],
   );
 
+  const syncCityLive = useCallback(async (city: CityWeather, signal?: AbortSignal) => {
+    setSyncingCityId(city.id);
+    setSyncNotice(null);
+    try {
+      const updated = await fetchOpenMeteoCityUpdate(city, globalThis.fetch, { signal });
+      if (signal?.aborted) return;
+      setState((prev) => ({
+        ...prev,
+        cities: prev.cities.map((c) => (c.id === updated.id ? updated : c)),
+      }));
+      setSyncNotice(
+        `Live Open-Meteo synced for ${updated.name} at ${updated.observation?.lastSyncedIso ?? ''}.`,
+      );
+    } catch (error) {
+      if (signal?.aborted) return;
+      const reason = error instanceof Error ? error.message : 'Unable to reach Open-Meteo API.';
+      setState((prev) => ({
+        ...prev,
+        cities: prev.cities.map((c) =>
+          c.id === city.id
+            ? {
+                ...c,
+                syncStatus: 'error',
+                lastError: reason,
+              }
+            : c,
+        ),
+      }));
+      setSyncNotice(`Open-Meteo sync failed for ${city.name}: ${reason}`);
+    } finally {
+      if (!signal?.aborted) {
+        setSyncingCityId((prev) => (prev === city.id ? null : prev));
+      }
+    }
+  }, []);
+
+  // Auto-fetch live Open-Meteo data when selecting a location without fresh telemetry
+  useEffect(() => {
+    const target = stateRef.current.cities.find((c) => c.id === activeCity.id);
+    if (!target) return;
+    const lastSyncedMs = target.observation ? Date.parse(target.observation.lastSyncedIso) : Number.NaN;
+    const isFresh = Number.isFinite(lastSyncedMs) && Date.now() - lastSyncedMs < AUTO_REFRESH_AGE_MS;
+    if (isFresh || target.syncStatus === 'error') return;
+
+    const controller = new AbortController();
+    void syncCityLive(target, controller.signal);
+    return () => controller.abort();
+  }, [activeCity.id, syncCityLive]);
+
   const cityPlans = useMemo(
     () => state.savedPlans.filter((p) => p.cityId === activeCity.id),
     [state.savedPlans, activeCity.id],
   );
 
+  const obs = activeCity.observation;
+  const activeCondition = obs?.condition ?? 'partly-cloudy';
   const isDarkEffective =
     state.themeMode === 'dark' || (state.themeMode === 'auto' && systemDark);
-  const skyClass = `bw-sky-${activeCity.condition}`;
+  const skyClass = `bw-sky-${activeCondition}`;
   const darkClass = isDarkEffective ? 'bw-theme-dark dark' : '';
 
   const cycleTempUnit = () => {
@@ -153,36 +210,20 @@ export default function App() {
     });
   };
 
-  const handleSyncOpenMeteo = async () => {
-    setSyncingCityId(activeCity.id);
-    setSyncNotice(null);
-    try {
-      const updated = await fetchOpenMeteoCityUpdate(activeCity);
-      setState((prev) => ({
-        ...prev,
-        cities: prev.cities.map((c) => (c.id === updated.id ? updated : c)),
-      }));
-      setSyncNotice(`Live Open-Meteo weather synced for ${updated.name}.`);
-    } catch {
-      setSyncNotice(
-        `Offline mode active — keeping local observatory forecast for ${activeCity.name}.`,
-      );
-    } finally {
-      setSyncingCityId(null);
-    }
-  };
-
   const handleAcknowledgeAlert = (cityId: string, alertId: string) => {
     setState((prev) => ({
       ...prev,
       cities: prev.cities.map((c) =>
-        c.id !== cityId
+        c.id !== cityId || !c.observation
           ? c
           : {
               ...c,
-              alerts: c.alerts.map((a) =>
-                a.id === alertId ? { ...a, acknowledged: !a.acknowledged } : a,
-              ),
+              observation: {
+                ...c.observation,
+                alerts: c.observation.alerts.map((a) =>
+                  a.id === alertId ? { ...a, acknowledged: !a.acknowledged } : a,
+                ),
+              },
             },
       ),
     }));
@@ -268,15 +309,14 @@ export default function App() {
     }));
   };
 
-  const todayForecast = activeCity.daily[0];
+  const todayForecast = obs?.daily[0];
   const totalSavedPlans = state.savedPlans.length;
 
   return (
     <div className={`bw-sky-canvas relative min-h-screen overflow-x-hidden ${skyClass} ${darkClass}`}>
-      <SkyAmbientBackdrop condition={activeCity.condition} />
+      <SkyAmbientBackdrop condition={activeCondition} />
 
       <div className="relative z-10 mx-auto max-w-6xl px-4 py-4 sm:px-6 lg:px-8">
-        {/* Top Observatory Toolbar (Zero Nimi Status Bars or Login Cards) */}
         <header className="bw-glass-card flex flex-wrap items-center justify-between gap-3 rounded-3xl px-4 py-3">
           <div className="flex items-center gap-2.5">
             <div className="flex h-9 w-9 items-center justify-center rounded-2xl bg-[var(--bw-accent-soft)] text-[var(--bw-accent-strong)]">
@@ -284,16 +324,15 @@ export default function App() {
             </div>
             <div>
               <h1 className="text-sm font-bold tracking-tight text-[var(--bw-text)]">
-                Breezy Weather
+                Breezy Weather (Open-Meteo Edition)
               </h1>
               <p className="text-[11px] text-[var(--bw-text-muted)]">
-                Local-First Atmospheric Observatory
+                Independent Nimi Live Open-Meteo Client · Distinct from official Android Breezy Weather
               </p>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
-            {/* Unit Switchers */}
             <div
               role="group"
               aria-label="Measurement Units"
@@ -325,7 +364,6 @@ export default function App() {
               </button>
             </div>
 
-            {/* Theme Tone Toggle */}
             <button
               type="button"
               onClick={cycleThemeMode}
@@ -343,7 +381,6 @@ export default function App() {
               <span className="capitalize">{state.themeMode}</span>
             </button>
 
-            {/* Archive / Export-Import */}
             <button
               type="button"
               onClick={() => setArchiveOpen(true)}
@@ -354,7 +391,6 @@ export default function App() {
               <span className="hidden sm:inline">Logs</span>
             </button>
 
-            {/* Saved Trip Plan Counter */}
             <span
               data-testid="bw-plan-count"
               className="bw-tabular bw-glass-subtle inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-[11px] font-semibold text-[var(--bw-text)]"
@@ -365,7 +401,6 @@ export default function App() {
               </span>
             </span>
 
-            {/* On-Demand AI Planner Button */}
             <button
               type="button"
               data-testid="bw-open-ai-btn"
@@ -378,11 +413,7 @@ export default function App() {
           </div>
         </header>
 
-        {/* Multi-Location City Switcher Strip */}
-        <nav
-          aria-label="Saved Locations"
-          className="mt-4 flex flex-wrap items-center gap-2"
-        >
+        <nav aria-label="Saved Locations" className="mt-4 flex flex-wrap items-center gap-2">
           {state.cities.map((city) => {
             const isActive = city.id === activeCity.id;
             return (
@@ -399,10 +430,15 @@ export default function App() {
                   onClick={() => handleSelectCity(city.id)}
                   className="flex items-center gap-2 px-3 py-1.5 text-xs"
                 >
-                  <WeatherConditionIcon condition={city.condition} className="h-4 w-4" />
+                  <WeatherConditionIcon
+                    condition={city.observation?.condition ?? 'partly-cloudy'}
+                    className="h-4 w-4"
+                  />
                   <span className="font-semibold text-[var(--bw-text)]">{city.name}</span>
                   <span className="bw-tabular text-[11px] font-bold text-[var(--bw-accent-strong)]">
-                    {formatTempNumber(city.currentTempC, state.units.temp)}
+                    {city.observation
+                      ? formatTempNumber(city.observation.currentTempC, state.units.temp)
+                      : '—'}
                   </span>
                 </button>
                 {state.cities.length > 1 && !isActive && (
@@ -425,21 +461,20 @@ export default function App() {
             className="bw-glass-subtle inline-flex items-center gap-1 rounded-2xl px-3 py-1.5 text-xs font-semibold text-[var(--bw-text-secondary)] transition hover:bg-white/65 dark:hover:bg-slate-800/60"
           >
             <Plus className="h-3.5 w-3.5" />
-            <span>Add City</span>
+            <span>Add Location</span>
           </button>
 
           <button
             type="button"
+            data-testid="bw-sync-btn"
             disabled={syncingCityId === activeCity.id}
-            onClick={() => void handleSyncOpenMeteo()}
+            onClick={() => void syncCityLive(activeCity)}
             className="bw-glass-subtle ml-auto inline-flex items-center gap-1.5 rounded-2xl px-3 py-1.5 text-xs font-semibold text-[var(--bw-text-secondary)] transition hover:bg-white/65 disabled:opacity-60 dark:hover:bg-slate-800/60"
           >
             <RefreshCw
               className={`h-3.5 w-3.5 ${syncingCityId === activeCity.id ? 'animate-spin' : ''}`}
             />
-            <span>
-              {syncingCityId === activeCity.id ? 'Syncing…' : 'Sync Open-Meteo'}
-            </span>
+            <span>{syncingCityId === activeCity.id ? 'Syncing…' : 'Sync Open-Meteo'}</span>
           </button>
         </nav>
 
@@ -452,118 +487,189 @@ export default function App() {
           </div>
         )}
 
-        {/* Hero Atmospheric Conditions Card */}
-        <section aria-label="Current Weather Conditions" className="mt-4 py-3 sm:py-5">
-          <div className="flex flex-col justify-between gap-6 md:flex-row md:items-end">
-            <div>
-              <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-[var(--bw-hero-muted)]">
-                <span>
-                  {activeCity.region}, {activeCity.country}
-                </span>
-                <span>·</span>
-                <span>{activeCity.localTimeLabel}</span>
-                <span className="rounded-full bg-white/35 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide dark:bg-slate-900/40">
-                  {activeCity.dataSource === 'open-meteo' ? 'Live Open-Meteo' : 'Offline Snapshot'}
-                </span>
-              </div>
-
-              <div className="mt-2 flex items-center gap-4">
-                <WeatherConditionIcon
-                  condition={activeCity.condition}
-                  className="h-16 w-16 shrink-0 drop-shadow"
-                />
+        {obs ? (
+          <>
+            <section aria-label="Current Weather Conditions" className="mt-4 py-3 sm:py-5">
+              <div className="flex flex-col justify-between gap-6 md:flex-row md:items-end">
                 <div>
-                  <div className="flex items-baseline gap-3">
-                    <span className="bw-tabular text-6xl font-light tracking-tight text-[var(--bw-hero-fg)] sm:text-7xl">
-                      {formatTempNumber(activeCity.currentTempC, state.units.temp)}
+                  <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-[var(--bw-hero-muted)]">
+                    <span>
+                      {[activeCity.region, activeCity.country].filter(Boolean).join(', ') ||
+                        `${activeCity.latitude}°, ${activeCity.longitude}°`}
                     </span>
-                    <div className="space-y-0.5">
-                      <div className="text-lg font-semibold text-[var(--bw-hero-fg)]">
-                        {activeCity.name}
+                    <span>·</span>
+                    <span>{obs.localTimeLabel}</span>
+                    <span
+                      data-testid="bw-source-badge"
+                      className="rounded-full bg-white/35 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide dark:bg-slate-900/40"
+                    >
+                      {activeCity.syncStatus === 'error'
+                        ? 'Stale · Cached Open-Meteo'
+                        : 'Source: Open-Meteo'}
+                    </span>
+                  </div>
+
+                  <div
+                    data-testid="bw-last-synced"
+                    className="mt-1 inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--bw-hero-muted)]"
+                  >
+                    <Clock className="h-3 w-3" />
+                    <span>Last updated (UTC): {obs.lastSyncedIso}</span>
+                  </div>
+
+                  <div className="mt-2 flex items-center gap-4">
+                    <WeatherConditionIcon
+                      condition={obs.condition}
+                      className="h-16 w-16 shrink-0 drop-shadow"
+                    />
+                    <div>
+                      <div className="flex items-baseline gap-3">
+                        <span className="bw-tabular text-6xl font-light tracking-tight text-[var(--bw-hero-fg)] sm:text-7xl">
+                          {formatTempNumber(obs.currentTempC, state.units.temp)}
+                        </span>
+                        <div className="space-y-0.5">
+                          <div className="text-lg font-semibold text-[var(--bw-hero-fg)]">
+                            {activeCity.name}
+                          </div>
+                          <div className="text-sm font-medium text-[var(--bw-hero-muted)]">
+                            {obs.conditionLabel}
+                          </div>
+                        </div>
                       </div>
-                      <div className="text-sm font-medium text-[var(--bw-hero-muted)]">
-                        {activeCity.conditionLabel}
-                      </div>
+                      {todayForecast && (
+                        <div className="bw-tabular mt-1 text-xs font-medium text-[var(--bw-hero-muted)]">
+                          H {formatTemp(todayForecast.maxTempC, state.units.temp)} · L{' '}
+                          {formatTemp(todayForecast.minTempC, state.units.temp)} · Feels like{' '}
+                          {formatTemp(obs.feelsLikeC, state.units.temp)}
+                        </div>
+                      )}
                     </div>
                   </div>
-                  {todayForecast && (
-                    <div className="bw-tabular mt-1 text-xs font-medium text-[var(--bw-hero-muted)]">
-                      H {formatTemp(todayForecast.maxTempC, state.units.temp)} · L{' '}
-                      {formatTemp(todayForecast.minTempC, state.units.temp)} · Feels like{' '}
-                      {formatTemp(activeCity.feelsLikeC, state.units.temp)}
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                  <div className="bw-glass-card rounded-2xl px-3.5 py-2.5">
+                    <div className="flex items-center gap-1 text-[11px] text-[var(--bw-text-muted)]">
+                      <Droplets className="h-3.5 w-3.5 text-sky-500" />
+                      <span>Humidity</span>
                     </div>
-                  )}
+                    <div className="bw-tabular mt-1 text-base font-bold text-[var(--bw-text)]">
+                      {obs.humidity}%
+                    </div>
+                  </div>
+                  <div className="bw-glass-card rounded-2xl px-3.5 py-2.5">
+                    <div className="flex items-center gap-1 text-[11px] text-[var(--bw-text-muted)]">
+                      <Eye className="h-3.5 w-3.5 text-indigo-400" />
+                      <span>Visibility</span>
+                    </div>
+                    <div className="bw-tabular mt-1 text-base font-bold text-[var(--bw-text)]">
+                      {obs.visibilityKm !== null ? `${obs.visibilityKm} km` : 'N/A'}
+                    </div>
+                  </div>
+                  <div className="bw-glass-card rounded-2xl px-3.5 py-2.5">
+                    <div className="flex items-center gap-1 text-[11px] text-[var(--bw-text-muted)]">
+                      <Gauge className="h-3.5 w-3.5 text-emerald-500" />
+                      <span>Pressure</span>
+                    </div>
+                    <div className="bw-tabular mt-1 text-base font-bold text-[var(--bw-text)]">
+                      {formatPressure(obs.pressureHpa, state.units.pressure)}
+                    </div>
+                  </div>
+                  <div className="bw-glass-card rounded-2xl px-3.5 py-2.5">
+                    <div className="flex items-center gap-1 text-[11px] text-[var(--bw-text-muted)]">
+                      <Thermometer className="h-3.5 w-3.5 text-amber-500" />
+                      <span>Dew Point</span>
+                    </div>
+                    <div className="bw-tabular mt-1 text-base font-bold text-[var(--bw-text)]">
+                      {formatTemp(obs.dewPointC, state.units.temp)}
+                    </div>
+                  </div>
                 </div>
               </div>
-            </div>
+            </section>
 
-            {/* Compact Telemetry Strip */}
-            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-              <div className="bw-glass-card rounded-2xl px-3.5 py-2.5">
-                <div className="flex items-center gap-1 text-[11px] text-[var(--bw-text-muted)]">
-                  <Droplets className="h-3.5 w-3.5 text-sky-500" />
-                  <span>Humidity</span>
-                </div>
-                <div className="bw-tabular mt-1 text-base font-bold text-[var(--bw-text)]">
-                  {activeCity.humidity}%
-                </div>
-              </div>
-              <div className="bw-glass-card rounded-2xl px-3.5 py-2.5">
-                <div className="flex items-center gap-1 text-[11px] text-[var(--bw-text-muted)]">
-                  <Eye className="h-3.5 w-3.5 text-indigo-400" />
-                  <span>Visibility</span>
-                </div>
-                <div className="bw-tabular mt-1 text-base font-bold text-[var(--bw-text)]">
-                  {activeCity.visibilityKm} km
-                </div>
-              </div>
-              <div className="bw-glass-card rounded-2xl px-3.5 py-2.5">
-                <div className="flex items-center gap-1 text-[11px] text-[var(--bw-text-muted)]">
-                  <Gauge className="h-3.5 w-3.5 text-emerald-500" />
-                  <span>Pressure</span>
-                </div>
-                <div className="bw-tabular mt-1 text-base font-bold text-[var(--bw-text)]">
-                  {formatPressure(activeCity.pressureHpa, state.units.pressure)}
-                </div>
-              </div>
-              <div className="bw-glass-card rounded-2xl px-3.5 py-2.5">
-                <div className="flex items-center gap-1 text-[11px] text-[var(--bw-text-muted)]">
-                  <Thermometer className="h-3.5 w-3.5 text-amber-500" />
-                  <span>Dew Point</span>
-                </div>
-                <div className="bw-tabular mt-1 text-base font-bold text-[var(--bw-text)]">
-                  {formatTemp(activeCity.dewPointC, state.units.temp)}
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
+            <main className="mt-2 space-y-5 pb-10">
+              {obs.hourly.length > 0 && (
+                <HourlyForecastChart hourly={obs.hourly} units={state.units} />
+              )}
 
-        {/* Main Meteorological Dashboard */}
-        <main className="mt-2 space-y-5 pb-12">
-          <HourlyForecastChart hourly={activeCity.hourly} units={state.units} />
+              <div className="grid grid-cols-1 gap-5 xl:grid-cols-[1.05fr_1.35fr]">
+                {obs.daily.length > 0 && (
+                  <DailyForecastCard daily={obs.daily} units={state.units} />
+                )}
+                <AtmosphericMetricsGrid observation={obs} units={state.units} />
+              </div>
 
-          <div className="grid grid-cols-1 gap-5 xl:grid-cols-[1.05fr_1.35fr]">
-            <DailyForecastCard daily={activeCity.daily} units={state.units} />
-            <AtmosphericMetricsGrid city={activeCity} units={state.units} />
-          </div>
+              <AlertsAndPlansPanel
+                city={activeCity}
+                cityPlans={cityPlans}
+                manualChecklist={state.manualPackingChecklist}
+                onAcknowledgeAlert={handleAcknowledgeAlert}
+                onTogglePlanGearItem={handleTogglePlanGearItem}
+                onDeletePlan={handleDeletePlan}
+                onToggleManualItem={handleToggleManualItem}
+                onAddManualItem={handleAddManualItem}
+                onRemoveManualItem={handleRemoveManualItem}
+                onOpenAiPlanner={() => setAiDrawerOpen(true)}
+              />
+            </main>
+          </>
+        ) : (
+          <main className="mt-6 space-y-5 pb-10">
+            <section
+              data-testid="bw-no-live-data"
+              className="bw-glass-card rounded-3xl p-8 text-center"
+            >
+              <CloudOff className="mx-auto h-10 w-10 text-[var(--bw-accent-strong)]" />
+              <h2 className="mt-3 text-base font-bold text-[var(--bw-text)]">
+                {syncingCityId === activeCity.id
+                  ? `Fetching live Open-Meteo forecast for ${activeCity.name}…`
+                  : activeCity.syncStatus === 'error'
+                    ? `Unable to reach Open-Meteo for ${activeCity.name}`
+                    : `Live Open-Meteo sync pending for ${activeCity.name}`}
+              </h2>
+              <p className="mx-auto mt-1.5 max-w-lg text-xs leading-relaxed text-[var(--bw-text-muted)]">
+                {activeCity.lastError
+                  ? `${activeCity.lastError} — No fabricated or synthetic forecast numbers are displayed while offline.`
+                  : 'This app strictly displays real meteorological telemetry from Open-Meteo (api.open-meteo.com & air-quality-api.open-meteo.com) with explicit UTC update timestamps.'}
+              </p>
+              <div className="mt-4 flex justify-center gap-2">
+                <button
+                  type="button"
+                  disabled={syncingCityId === activeCity.id}
+                  onClick={() => void syncCityLive(activeCity)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--bw-accent)] px-4 py-2 text-xs font-semibold text-white hover:bg-[var(--bw-accent-strong)] disabled:opacity-50"
+                >
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 ${syncingCityId === activeCity.id ? 'animate-spin' : ''}`}
+                  />
+                  <span>Retry Open-Meteo Sync</span>
+                </button>
+              </div>
+            </section>
 
-          <AlertsAndPlansPanel
-            city={activeCity}
-            cityPlans={cityPlans}
-            manualChecklist={state.manualPackingChecklist}
-            onAcknowledgeAlert={handleAcknowledgeAlert}
-            onTogglePlanGearItem={handleTogglePlanGearItem}
-            onDeletePlan={handleDeletePlan}
-            onToggleManualItem={handleToggleManualItem}
-            onAddManualItem={handleAddManualItem}
-            onRemoveManualItem={handleRemoveManualItem}
-            onOpenAiPlanner={() => setAiDrawerOpen(true)}
-          />
-        </main>
+            <AlertsAndPlansPanel
+              city={activeCity}
+              cityPlans={cityPlans}
+              manualChecklist={state.manualPackingChecklist}
+              onAcknowledgeAlert={handleAcknowledgeAlert}
+              onTogglePlanGearItem={handleTogglePlanGearItem}
+              onDeletePlan={handleDeletePlan}
+              onToggleManualItem={handleToggleManualItem}
+              onAddManualItem={handleAddManualItem}
+              onRemoveManualItem={handleRemoveManualItem}
+              onOpenAiPlanner={() => setAiDrawerOpen(true)}
+            />
+          </main>
+        )}
+
+        <footer className="pb-6 text-center text-[11px] text-[var(--bw-text-muted)]">
+          Weather &amp; Air Quality data by Open-Meteo (open-meteo.com) · Independent Nimi
+          Open-Meteo Edition inspired by Breezy Weather (LGPL-3.0-only, modified &amp; distinct from
+          official Android Breezy Weather).
+        </footer>
       </div>
 
-      {/* On-Demand AI Outdoor & Weather Planner Drawer */}
       {aiDrawerOpen && (
         <AiPlannerDrawer
           city={activeCity}
@@ -573,16 +679,14 @@ export default function App() {
         />
       )}
 
-      {/* Add Custom Location Modal */}
       {addCityOpen && (
         <AddCityModal
-          existingNames={state.cities.map((c) => c.name)}
+          existingIds={state.cities.map((c) => c.id)}
           onAddCity={handleAddCity}
           onClose={() => setAddCityOpen(false)}
         />
       )}
 
-      {/* JSON & CSV Weather Archive Modal */}
       {archiveOpen && (
         <ArchiveModal
           state={state}

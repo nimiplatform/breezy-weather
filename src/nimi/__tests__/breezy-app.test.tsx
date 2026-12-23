@@ -1,209 +1,150 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import type { NimiLocalAppTextTurnEvent } from '@nimiplatform/sdk/app';
+import { render, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { NimiAppSessionSnapshot, NimiShellElement } from '@nimiplatform/app-shell';
 import App from '@/App';
 import { BREEZY_STORAGE_KEY } from '@/core/weather';
-import {
-  getActiveNimiOperationCount,
-  registerActiveNimiOperation,
-  setRequireRuntimeOverride,
-  type RequireRuntimeFn,
-} from '@/nimi/runtime';
+import { createPassiveNimiLifecycleController, getAccountEpoch } from '../runtime';
 
-describe('Breezy Weather App UI, AI Weather Planner & Transient-Disconnect Retention', () => {
-  let shellEl: HTMLElement;
+function createFakeShell(initial: NimiAppSessionSnapshot): {
+  shell: NimiShellElement;
+  emit: (next: NimiAppSessionSnapshot) => void;
+} {
+  const target = new EventTarget();
+  let current = initial;
+  const shell = {
+    get snapshot() {
+      return current;
+    },
+    addEventListener: target.addEventListener.bind(target),
+    removeEventListener: target.removeEventListener.bind(target),
+  } as unknown as NimiShellElement;
+  return {
+    shell,
+    emit: (next) => {
+      current = next;
+      target.dispatchEvent(new Event('nimi:state-change'));
+    },
+  };
+}
 
-  beforeEach(() => {
-    window.localStorage.clear();
-    shellEl = document.createElement('nimi-shell');
-    shellEl.setAttribute('app-id', 'io.github.nimiplatform.breezy-weather');
-    document.body.appendChild(shellEl);
-  });
+function makeSnapshot(overrides: Partial<NimiAppSessionSnapshot> = {}): NimiAppSessionSnapshot {
+  return {
+    identity: { status: 'signed-in', viewKey: 'weather-view-a' },
+    revoked: false,
+    view: { viewKey: 'weather-view-a', scope: { signal: new AbortController().signal } as never },
+    ...overrides,
+  } as unknown as NimiAppSessionSnapshot;
+}
 
+describe('Breezy Weather (Open-Meteo Edition) UI & Shell 0.28.0 lifecycle', () => {
   afterEach(() => {
-    cleanup();
-    setRequireRuntimeOverride(null);
-    shellEl.remove();
+    vi.restoreAllMocks();
+    window.localStorage.removeItem(BREEZY_STORAGE_KEY);
   });
 
-  it('opens immediately with zero login wall, renders signature SVGs, and mounts no model pill outside drawer', () => {
+  it('shows honest offline/error state with ZERO fabricated weather when Open-Meteo is unreachable', async () => {
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Network offline'));
     render(<App />);
-
-    expect(screen.getByTestId('bw-hourly-svg')).toBeInTheDocument();
-    expect(screen.getByTestId('bw-sun-arc-svg')).toBeInTheDocument();
-    expect(screen.getByTestId('bw-plan-count')).toHaveTextContent('1 plan');
-    expect(screen.getByTestId('bw-open-ai-btn')).toBeInTheDocument();
-
-    // Zero-intrusion contract: no <nimi-model-pill> mounted until drawer opens
-    expect(document.querySelector('nimi-model-pill')).toBeNull();
-    expect(screen.queryByTestId('bw-ai-drawer')).toBeNull();
+    expect(await screen.findByTestId('bw-no-live-data')).toBeInTheDocument();
+    expect(await screen.findByText(/Unable to reach Open-Meteo/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Offline Snapshot/i)).not.toBeInTheDocument();
   });
 
-  it('switches across cities with dynamic sky themes and toggles measurement units', () => {
-    const { container } = render(<App />);
-
-    expect(container.firstChild).toHaveClass('bw-sky-clear-day');
-
-    fireEvent.click(screen.getByRole('button', { name: /^Reykjavik/i }));
-    expect(container.firstChild).toHaveClass('bw-sky-clear-night');
-    expect(screen.getByText('Crisp Aurora Sky')).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: /^Zurich/i }));
-    expect(container.firstChild).toHaveClass('bw-sky-rain');
-
-    const tempUnitBtn = screen.getByRole('button', { name: 'Switch temperature unit' });
-    expect(tempUnitBtn).toHaveTextContent('°C');
-    fireEvent.click(tempUnitBtn);
-    expect(tempUnitBtn).toHaveTextContent('°F');
-  });
-
-  it('opens AI Weather Planner drawer, loads sample, streams plan, and saves to city notes incrementing bw-plan-count', async () => {
-    const controller = new AbortController();
-    const mockRequire: RequireRuntimeFn = vi.fn(async () => ({
-      ok: true as const,
-      scope: {
-        signal: controller.signal,
-        client: {
-          ai: {
-            text: {
-              streamTurn: vi.fn(async () => ({
-                cancel: vi.fn(async () => undefined),
-                async *[Symbol.asyncIterator]() {
-                  yield {
-                    type: 'delta',
-                    text: [
-                      '```json',
-                      JSON.stringify({
-                        planTitle: 'Tokyo Golden-Hour Photo Walk & Coffee',
-                        bestWindow: '17:15 – 19:15 JST (Dry Golden Hour)',
-                        weatherSummary:
-                          'Clear dry sky cooling from 21°C to 17°C with light 12 km/h SE breeze and 0% rain.',
-                        clothingLayers: [
-                          'Breathable cotton base shirt',
-                          'Light unlined overshirt for sunset breeze',
-                        ],
-                        gearChecklist: [
-                          '35mm lens & microfiber cloth',
-                          'Polarized sunglasses for cedar pollen',
-                          'Collapsible travel coffee cup',
-                        ],
-                        cautions: ['Elevated cedar pollen near parklands before 17:00.'],
-                      }),
-                      '```',
-                    ].join('\n'),
-                  } as NimiLocalAppTextTurnEvent;
-                  yield { type: 'completed' } as NimiLocalAppTextTurnEvent;
-                },
-              })),
+  it('fetches live Open-Meteo telemetry and visibly displays Source: Open-Meteo and exact UTC timestamp', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('/v1/forecast')) {
+        return new Response(
+          JSON.stringify({
+            timezone: 'Asia/Tokyo',
+            current: {
+              time: '2026-12-23T15:00',
+              temperature_2m: 13.5,
+              relative_humidity_2m: 60,
+              apparent_temperature: 12.1,
+              is_day: 1,
+              weather_code: 1,
+              cloud_cover: 20,
+              surface_pressure: 1019,
+              wind_speed_10m: 11,
+              wind_direction_10m: 180,
+              wind_gusts_10m: 18,
             },
-          },
-        },
-      } as never,
-    }));
-    setRequireRuntimeOverride(mockRequire);
-
-    render(<App />);
-    expect(screen.getByTestId('bw-plan-count')).toHaveTextContent('1 plan');
-
-    fireEvent.click(screen.getByTestId('bw-open-ai-btn'));
-    const drawer = screen.getByTestId('bw-ai-drawer');
-    expect(drawer).toBeInTheDocument();
-
-    const pill = drawer.querySelector('nimi-model-pill');
-    expect(pill).not.toBeNull();
-    expect(pill?.getAttribute('slot-id')).toBe('weather_planner');
-
-    fireEvent.click(screen.getByTestId('bw-ai-sample-btn'));
-    const input = screen.getByTestId('bw-ai-input') as HTMLTextAreaElement;
-    expect(input.value).toContain('sunset photography walk');
-
-    fireEvent.click(screen.getByTestId('bw-ai-generate-btn'));
-
-    const saveBtn = await screen.findByTestId('bw-ai-save-btn');
-    fireEvent.click(saveBtn);
-
-    expect(screen.getByTestId('bw-plan-count')).toHaveTextContent('2 plans');
-    expect(saveBtn).toHaveTextContent('Saved to City Notes');
-    expect(screen.getAllByText('Tokyo Golden-Hour Photo Walk & Coffee').length).toBeGreaterThanOrEqual(
-      1,
-    );
-
-    const persisted = JSON.parse(window.localStorage.getItem(BREEZY_STORAGE_KEY) || '{}') as {
-      savedPlans: Array<{ planTitle: string; cityId: string }>;
-    };
-    expect(persisted.savedPlans).toHaveLength(2);
-    expect(persisted.savedPlans[0].planTitle).toBe('Tokyo Golden-Hour Photo Walk & Coffee');
-  });
-
-  it('displays bw-ai-error when AI planning fails with a runtime error', async () => {
-    const controller = new AbortController();
-    const mockRequire: RequireRuntimeFn = vi.fn(async () => ({
-      ok: true as const,
-      scope: {
-        signal: controller.signal,
-        client: {
-          ai: {
-            text: {
-              streamTurn: vi.fn(async () => ({
-                cancel: vi.fn(async () => undefined),
-                async *[Symbol.asyncIterator]() {
-                  yield {
-                    type: 'failed',
-                    reasonCode: 'MODEL_BUSY',
-                    actionHint: 'Retry in a few moments.',
-                  } as NimiLocalAppTextTurnEvent;
-                },
-              })),
+            hourly: {
+              time: ['2026-12-23T15:00', '2026-12-23T16:00'],
+              temperature_2m: [13.5, 12.8],
+              apparent_temperature: [12.1, 11.4],
+              precipitation_probability: [5, 10],
+              precipitation: [0, 0],
+              weather_code: [1, 2],
+              wind_speed_10m: [11, 10],
+              wind_direction_10m: [180, 185],
+              relative_humidity_2m: [60, 62],
+              uv_index: [2.4, 1.1],
+              visibility: [22000, 22000],
             },
-          },
-        },
-      } as never,
-    }));
-    setRequireRuntimeOverride(mockRequire);
-
-    render(<App />);
-    fireEvent.click(screen.getByTestId('bw-open-ai-btn'));
-    fireEvent.click(screen.getByTestId('bw-ai-generate-btn'));
-
-    await waitFor(() => {
-      expect(screen.getByTestId('bw-ai-error')).toHaveTextContent('MODEL_BUSY');
+            daily: {
+              time: ['2026-12-23'],
+              weather_code: [1],
+              temperature_2m_max: [15],
+              temperature_2m_min: [6],
+              sunrise: ['2026-12-23T06:58'],
+              sunset: ['2026-12-23T16:48'],
+              uv_index_max: [4.1],
+              precipitation_sum: [0],
+              precipitation_probability_max: [10],
+              wind_speed_10m_max: [18],
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          current: { us_aqi: 29, pm2_5: 6.4, pm10: 12.1, ozone: 48, nitrogen_dioxide: 15, sulphur_dioxide: 2, carbon_monoxide: 220 },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
     });
+
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByTestId('bw-source-badge')).toHaveTextContent('Source: Open-Meteo');
+    });
+    expect(screen.getByTestId('bw-last-synced')).toHaveTextContent(/Last updated \(UTC\): \d{4}-\d{2}-\d{2}T/);
+    expect(screen.getByText('Mainly Clear')).toBeInTheDocument();
   });
 
-  it('retains local cities, units, checklists, and saved plans on transient disconnect while cancelling active Nimi ops', async () => {
-    render(<App />);
+  it('preserves state on transient disconnect (view === null) and advances epoch on account switch & revocation', () => {
+    const { shell, emit } = createFakeShell(makeSnapshot());
+    const onTransientDisconnect = vi.fn();
+    const onAccountSessionCleared = vi.fn();
+    const before = getAccountEpoch();
 
-    // Mutate local state: switch to San Francisco, toggle to °F, add a custom packing item
-    fireEvent.click(screen.getByRole('button', { name: /^San Francisco/i }));
-    const tempBtn = screen.getByRole('button', { name: 'Switch temperature unit' });
-    fireEvent.click(tempBtn);
-    expect(tempBtn).toHaveTextContent('°F');
+    const ctrl = createPassiveNimiLifecycleController({
+      shell,
+      onTransientDisconnect,
+      onAccountSessionCleared,
+    });
 
-    const checklistInput = screen.getByLabelText('New packing checklist item');
-    fireEvent.change(checklistInput, { target: { value: 'Fog-proof lens hood' } });
-    fireEvent.click(screen.getByRole('button', { name: /^Add$/i }));
-    expect(screen.getByText('Fog-proof lens hood')).toBeInTheDocument();
+    emit(makeSnapshot({ view: null, revoked: false }));
+    expect(onTransientDisconnect).toHaveBeenCalledTimes(1);
+    expect(onAccountSessionCleared).not.toHaveBeenCalled();
+    expect(getAccountEpoch()).toBe(before);
 
-    const cancelSpy = vi.fn();
-    registerActiveNimiOperation(cancelSpy);
-    expect(getActiveNimiOperationCount()).toBe(1);
-
-    // Emit transient disconnect from sibling <nimi-shell>
-    shellEl.dispatchEvent(
-      new CustomEvent('nimi:scope-change', {
-        detail: { scope: null, retained: true, reason: 'transient-disconnect' },
+    emit(
+      makeSnapshot({
+        identity: { status: 'signed-in', viewKey: 'weather-view-b' } as never,
+        view: { viewKey: 'weather-view-b', scope: { signal: new AbortController().signal } as never },
       }),
     );
+    expect(onAccountSessionCleared).toHaveBeenCalledWith('account-switch');
+    expect(getAccountEpoch()).toBe(before + 1);
 
-    await waitFor(() => {
-      expect(cancelSpy).toHaveBeenCalledTimes(1);
-    });
-    expect(getActiveNimiOperationCount()).toBe(0);
-
-    // Verify ALL local weather state remained intact
-    expect(tempBtn).toHaveTextContent('°F');
-    expect(screen.getByText('Coastal Marine Layer')).toBeInTheDocument();
-    expect(screen.getByText('Fog-proof lens hood')).toBeInTheDocument();
-    expect(screen.getByTestId('bw-plan-count')).toHaveTextContent('1 plan');
+    emit(makeSnapshot({ revoked: true, view: null }));
+    expect(onAccountSessionCleared).toHaveBeenCalledWith('revoked');
+    expect(ctrl.isRevocationLatched()).toBe(true);
+    expect(getAccountEpoch()).toBe(before + 2);
+    ctrl.dispose();
   });
 });

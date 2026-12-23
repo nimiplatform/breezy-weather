@@ -1,36 +1,29 @@
-# Breezy Weather
+# Breezy Weather (Open-Meteo Edition)
 
-Explore multi-city forecasts, interactive 24-hour temperature and precipitation splines, 10-day range bars, air quality, UV, pollen, wind compass, and sun-moon horizon astronomy in a serene local-first weather observatory—with optional live Open-Meteo updates and an on-demand AI Outdoor & Weather Planner.
+> **Origin & License Notice (`LICENSE_ADDITIONAL`)**: This Nimi application is an independent, modified Desktop and Web weather client inspired by the open-source Breezy Weather project (LGPL-3.0-only). It is distinct from the official Android Breezy Weather application, makes no claim to upstream trademarks or logos, and fetches live open meteorological data directly from Open-Meteo.
 
-## What you can do today
+## What You Can Do
 
-- **Browse five ready-to-use cities immediately offline**: Launch directly into *Tokyo*, *San Francisco*, *Zurich*, *Reykjavik*, and *Shanghai*, each paired with a dynamic atmospheric sky theme that responds to Clear Day, Partly Cloudy, Cloudy, Rain, and Clear Night conditions in automatic Light or Dark mode.
-- **Add custom locations and optionally refresh from Open-Meteo**: Add any custom city by name and coordinates (or pick from built-in global presets) with an instant deterministic offline dataset. Whenever you want live meteorological readings, click **Sync Open-Meteo** to pull current conditions, 24-hour and 10-day forecasts, and air quality directly from the public zero-key Open-Meteo API—with zero errors if you stay offline.
-- **Inspect Breezy signature meteorological visualizations**:
-  - **24-Hour Temperature & Precipitation Curve**: Smooth SVG spline paired with hourly rain-probability bars and click-to-inspect hour telemetry.
-  - **10-Day Range Bar Forecast**: Week-normalized gradient low-to-high temperature bars with daily precipitation chance, humidity, and UV summaries.
-  - **Air Quality (AQI) Gauge & Pollutant Breakdown**: US EPA tier gauge plus PM2.5, PM10, O₃, and NO₂ meters.
-  - **UV Index Curve & Solar Protection**: 24-hour UV intensity curve with current-hour marker and peak SPF guidance.
-  - **Pollen & Allergy Breakdown**: Tree, Grass, Weed, and Mold severity bars with dominant allergen notes.
-  - **Wind Compass Rose**: 16-point SVG compass showing bearing, sustained speed, gusts, and Beaufort description.
-  - **Sun & Moon Horizon Arc**: Daylight progress arc with live sun position, sunrise/sunset/golden-hour windows, and lunar illumination phase.
-- **Switch units, manage alerts & packing checklists, and export weather logs**: Toggle `°C / °F`, `km/h / mph / m/s`, and `hPa / inHg` anytime. Acknowledge active weather alerts, check off personal gear items, and export or import your full observatory snapshot as JSON or the active city's forecast log as CSV.
-- **Plan outdoor outings with the on-demand AI Weather Planner (`weather_planner`)**: Open **AI Planner** from the top toolbar to ask your configured Nimi model to analyze the active city's live 24-hour forecast, rain windows, AQI, UV, wind, and golden hour, returning a structured plan with the best dry window, clothing layers, gear checklist, and cautions—then save it directly onto the city's notes dashboard in one click.
-- **Share forecasts with authorized local Nimi apps (`io.github.nimiplatform.breezy_weather.forecast.v1`)**: When granted under Nimi Home Integrations, connected local Nimi apps can read the current forecast for any tracked city (`forecast.get_current`) or list all saved locations (`forecast.list_locations`).
+- **Live Open-Meteo Forecasts**: Fetch real-time current conditions, 24-hour temperature and precipitation curves, 7-day min/max ranges, wind direction/gusts, surface pressure, visibility, dew point, and sunrise/sunset astronomy directly from `api.open-meteo.com` (keyless, zero tracking).
+- **Live Air Quality & Pollen**: Fetch live US EPA AQI, PM2.5, PM10, Ozone (O3), NO2, SO2, CO, and regional pollen concentrations from `air-quality-api.open-meteo.com` (explicitly marking pollen unavailable in regions not covered by Open-Meteo pollen feeds).
+- **Global City Search (Open-Meteo Geocoding)**: Search and save any city worldwide via `geocoding-api.open-meteo.com`, or add custom latitude/longitude coordinates.
+- **Honest Timestamps & Offline Clarity**: Every observation displays its exact `Open-Meteo` data source and UTC sync timestamp (`lastSyncedIso`). Unfetched or offline locations never display fabricated or synthetic weather numbers.
+- **Exportable Weather Logs & Outdoor Planning**: Export and import JSON snapshots or CSV weather logs, maintain personal packing checklists, and optionally invoke the on-demand **AI Outdoor & Weather Planner** (`weather_planner`, `text.generate`) through Nimi Runtime to create dry-window schedules grounded in live forecasts.
 
-## Setup and sign-in
+## First Steps
 
-- No sign-in, API key, or Nimi PC connection is required to inspect all five preloaded cities, add custom cities, switch units, view all atmospheric charts, manage alerts and packing checklists, sync optional Open-Meteo weather, or export/import JSON and CSV weather logs.
-- Connecting to Nimi PC is requested only on demand when you invoke the **AI Outdoor & Weather Planner** (`weather_planner` text slot). Model selection is managed inside Nimi Center, and cross-app forecast sharing permissions are managed under Nimi Home Integrations.
+1. Open the app — your active saved location automatically fetches live telemetry from Open-Meteo.
+2. Use **Add Location** to search for your city via Open-Meteo Geocoding or enter custom coordinates.
+3. Click **Sync Open-Meteo** anytime to refresh the active location and inspect the updated UTC timestamp.
+4. Open **AI Planner** on demand to generate a clothing and gear plan for a live-synced city.
 
-## Data and storage
+## Data Handling & Network
 
-- All saved cities, unit preferences, theme settings, acknowledged weather alerts, packing checklists, and saved AI trip plans are stored locally in your browser's `localStorage` and remain private on your device.
-- Default browsing makes zero external network calls and sends no telemetry or analytics to publisher servers. Clicking the optional **Sync Open-Meteo** or online city search button sends only the selected city's latitude/longitude or city query to the public Open-Meteo endpoints (`https://api.open-meteo.com`, `https://air-quality-api.open-meteo.com`, and `https://geocoding-api.open-meteo.com`).
-- When you invoke the **AI Outdoor & Weather Planner**, only your outdoor plan request and a compact forecast summary of the active city are sent to your chosen Nimi Runtime model.
+- **Direct External Network**: Requests go directly from your browser/desktop view to `api.open-meteo.com`, `air-quality-api.open-meteo.com`, and `geocoding-api.open-meteo.com`. No API key, account, or analytics telemetry is required.
+- **Local Storage**: Saved city coordinates, cached Open-Meteo observations, unit preferences, packing checklists, and saved trip plans are stored locally in your browser/app profile and preserved across transient Nimi disconnects.
+- **Cross-App Forecast Provider (`forecast.v1`)**: Only serves verified live Open-Meteo observations (`dataSource === 'open-meteo'`) with their sync timestamp; never serves synthetic or offline placeholder readings.
 
-## Limits and help
+## Limitations & Help
 
-- This local-first web adaptation brings Breezy Weather's atmospheric visualizations and multi-location meteorology to Nimi desktop and web carriers; Android home-screen widgets, live wallpapers, Gadgetbridge Bluetooth sync, and native background notification services from the Android app are not bundled in the web carrier.
-- Offline forecast datasets are deterministic observatory snapshots until you click **Sync Open-Meteo** for live weather data. AI outdoor plans and clothing suggestions come from your configured Nimi model—always verify severe weather alerts and local safety conditions before heading outdoors.
-- Adapted under the GNU Lesser General Public License v3.0 (LGPL-3.0) from [Breezy Weather](https://github.com/breezy-weather/breezy-weather). Report Nimi adaptation issues at [nimiplatform/breezy-weather](https://github.com/nimiplatform/breezy-weather/issues).
+- Severe weather advisories shown in the app are threshold-based notices derived from live Open-Meteo telemetry (thunderstorm WMO codes, high wind gusts, high UV, or elevated AQI) and do not replace official national meteorological agency alerts.
+- Report issues at <https://github.com/nimiplatform/breezy-weather/issues>.

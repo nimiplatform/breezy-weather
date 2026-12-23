@@ -10,27 +10,44 @@ import {
   getPollenLevelLabel,
   getUvTier,
 } from '@/core/weather';
-import type { CityWeather, UnitPrefs } from '@/core/types';
+import type { LiveWeatherObservation, UnitPrefs } from '@/core/types';
 
 interface AtmosphericMetricsGridProps {
-  readonly city: CityWeather;
+  readonly observation: LiveWeatherObservation;
   readonly units: UnitPrefs;
 }
 
-function AirQualityCard({ city }: { readonly city: CityWeather }) {
-  const tier = getAqiTier(city.aqi.aqi);
-  const clamped = Math.max(0, Math.min(300, city.aqi.aqi));
+function AirQualityCard({ observation }: { readonly observation: LiveWeatherObservation }) {
+  if (!observation.aqi) {
+    return (
+      <article aria-label="Air Quality Index" className="bw-glass-card rounded-3xl p-5">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold text-[var(--bw-text)]">Air Quality (AQI)</h3>
+          <span className="rounded-full bg-slate-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-[var(--bw-text-muted)]">
+            Unavailable
+          </span>
+        </div>
+        <p className="mt-3 text-xs leading-relaxed text-[var(--bw-text-muted)]">
+          Open-Meteo Air Quality telemetry did not return a US EPA AQI measurement for this sync.
+          Try refreshing again shortly.
+        </p>
+      </article>
+    );
+  }
+
+  const aqi = observation.aqi;
+  const tier = getAqiTier(aqi.aqi);
+  const clamped = Math.max(0, Math.min(300, aqi.aqi));
   const ratio = clamped / 300;
-  // Semi-circle arc radius 56 centered at (78, 72) from 180° to 0°
   const angleRad = Math.PI * (1 - ratio);
   const needleX = 78 + 56 * Math.cos(angleRad);
   const needleY = 72 - 56 * Math.sin(angleRad);
 
   const pollutants = [
-    { label: 'PM2.5', value: city.aqi.pm25, unit: 'µg/m³', max: 75 },
-    { label: 'PM10', value: city.aqi.pm10, unit: 'µg/m³', max: 150 },
-    { label: 'O₃', value: city.aqi.o3, unit: 'µg/m³', max: 180 },
-    { label: 'NO₂', value: city.aqi.no2, unit: 'µg/m³', max: 100 },
+    { label: 'PM2.5', value: aqi.pm25, unit: 'µg/m³', max: 75 },
+    { label: 'PM10', value: aqi.pm10, unit: 'µg/m³', max: 150 },
+    { label: 'O₃', value: aqi.o3, unit: 'µg/m³', max: 180 },
+    { label: 'NO₂', value: aqi.no2, unit: 'µg/m³', max: 100 },
   ];
 
   return (
@@ -46,7 +63,7 @@ function AirQualityCard({ city }: { readonly city: CityWeather }) {
         <svg
           viewBox="0 0 156 92"
           role="img"
-          aria-label={`Air Quality Index gauge showing ${city.aqi.aqi} (${tier.level})`}
+          aria-label={`Air Quality Index gauge showing ${aqi.aqi} (${tier.level})`}
           className="h-24 w-40 shrink-0"
         >
           <defs>
@@ -90,7 +107,7 @@ function AirQualityCard({ city }: { readonly city: CityWeather }) {
             fill="var(--bw-text)"
             className="bw-tabular"
           >
-            {city.aqi.aqi}
+            {aqi.aqi}
           </text>
           <text
             x="78"
@@ -132,14 +149,14 @@ function AirQualityCard({ city }: { readonly city: CityWeather }) {
   );
 }
 
-function UvIndexCard({ city }: { readonly city: CityWeather }) {
-  const tier = getUvTier(city.uvIndex);
-  const peakUv = Math.max(city.uvIndex, ...city.hourly.map((h) => h.uvIndex), 1);
+function UvIndexCard({ observation }: { readonly observation: LiveWeatherObservation }) {
+  const tier = getUvTier(observation.uvIndex);
+  const peakUv = Math.max(observation.uvIndex, ...observation.hourly.map((h) => h.uvIndex), 1);
 
   const width = 280;
   const height = 84;
-  const points = city.hourly.map((h, idx) => {
-    const x = 14 + (idx / Math.max(1, city.hourly.length - 1)) * (width - 28);
+  const points = observation.hourly.map((h, idx) => {
+    const x = 14 + (idx / Math.max(1, observation.hourly.length - 1)) * (width - 28);
     const y = 72 - (Math.min(12, h.uvIndex) / 12) * 58;
     return { x, y, uv: h.uvIndex };
   });
@@ -147,7 +164,7 @@ function UvIndexCard({ city }: { readonly city: CityWeather }) {
   const path = points
     .map((pt, i) => `${i === 0 ? 'M' : 'L'} ${pt.x.toFixed(1)} ${pt.y.toFixed(1)}`)
     .join(' ');
-  const area = `${path} L ${points[points.length - 1]?.x.toFixed(1) ?? width} 72 L 14 72 Z`;
+  const area = points.length > 0 ? `${path} L ${points[points.length - 1].x.toFixed(1)} 72 L 14 72 Z` : '';
   const currentPt = points[0];
 
   return (
@@ -158,7 +175,7 @@ function UvIndexCard({ city }: { readonly city: CityWeather }) {
           className="bw-tabular rounded-full px-2.5 py-0.5 text-[11px] font-semibold text-white"
           style={{ backgroundColor: tier.accentHex }}
         >
-          {city.uvIndex.toFixed(1)} · {tier.level}
+          {observation.uvIndex.toFixed(1)} · {tier.level}
         </span>
       </div>
 
@@ -186,8 +203,10 @@ function UvIndexCard({ city }: { readonly city: CityWeather }) {
             strokeDasharray="2 4"
           />
         ))}
-        <path d={area} fill="url(#bw-uv-fill)" />
-        <path d={path} fill="none" stroke={tier.accentHex} strokeWidth="2.5" strokeLinecap="round" />
+        {area && <path d={area} fill="url(#bw-uv-fill)" />}
+        {path && (
+          <path d={path} fill="none" stroke={tier.accentHex} strokeWidth="2.5" strokeLinecap="round" />
+        )}
         {currentPt && (
           <circle
             cx={currentPt.x}
@@ -214,62 +233,66 @@ function UvIndexCard({ city }: { readonly city: CityWeather }) {
   );
 }
 
-function PollenCard({ city }: { readonly city: CityWeather }) {
+function PollenCard({ observation }: { readonly observation: LiveWeatherObservation }) {
+  const { pollen } = observation;
   const categories = [
-    { name: 'Tree', level: city.pollen.tree, color: '#10B981' },
-    { name: 'Grass', level: city.pollen.grass, color: '#84CC16' },
-    { name: 'Weed', level: city.pollen.weed, color: '#F59E0B' },
-    { name: 'Mold', level: city.pollen.mold, color: '#8B5CF6' },
+    { name: 'Tree', level: pollen.tree, color: '#10B981' },
+    { name: 'Grass', level: pollen.grass, color: '#84CC16' },
+    { name: 'Weed', level: pollen.weed, color: '#F59E0B' },
   ];
 
   return (
     <article aria-label="Pollen and Allergy Breakdown" className="bw-glass-card rounded-3xl p-5">
       <div className="flex items-center justify-between gap-2">
-        <h3 className="text-sm font-semibold text-[var(--bw-text)]">Pollen &amp; Allergy</h3>
+        <h3 className="text-sm font-semibold text-[var(--bw-text)]">Pollen (Open-Meteo)</h3>
         <span className="truncate text-[11px] font-medium text-[var(--bw-text-muted)]">
-          {city.pollen.dominantSource}
+          {pollen.dominantSource}
         </span>
       </div>
 
-      <div className="mt-4 space-y-2.5">
-        {categories.map((cat) => (
-          <div key={cat.name} className="grid grid-cols-[54px_1fr_68px] items-center gap-2.5 text-xs">
-            <span className="font-semibold text-[var(--bw-text-secondary)]">{cat.name}</span>
-            <div className="grid grid-cols-4 gap-1">
-              {[1, 2, 3, 4].map((seg) => (
-                <div
-                  key={seg}
-                  className="h-2 rounded-full transition"
-                  style={{
-                    backgroundColor:
-                      cat.level >= seg ? cat.color : 'rgba(148, 163, 184, 0.22)',
-                  }}
-                />
-              ))}
+      {pollen.available ? (
+        <div className="mt-4 space-y-2.5">
+          {categories.map((cat) => (
+            <div key={cat.name} className="grid grid-cols-[54px_1fr_68px] items-center gap-2.5 text-xs">
+              <span className="font-semibold text-[var(--bw-text-secondary)]">{cat.name}</span>
+              <div className="grid grid-cols-4 gap-1">
+                {[1, 2, 3, 4].map((seg) => (
+                  <div
+                    key={seg}
+                    className="h-2 rounded-full transition"
+                    style={{
+                      backgroundColor:
+                        cat.level >= seg ? cat.color : 'rgba(148, 163, 184, 0.22)',
+                    }}
+                  />
+                ))}
+              </div>
+              <span className="text-right text-[11px] font-medium text-[var(--bw-text-muted)]">
+                {getPollenLevelLabel(cat.level)}
+              </span>
             </div>
-            <span className="text-right text-[11px] font-medium text-[var(--bw-text-muted)]">
-              {getPollenLevelLabel(cat.level)}
-            </span>
-          </div>
-        ))}
-      </div>
+          ))}
+        </div>
+      ) : (
+        <div className="mt-3 rounded-2xl bg-slate-500/10 px-3 py-2.5 text-xs text-[var(--bw-text-muted)]">
+          Pollen counts are not published by Open-Meteo for these coordinates.
+        </div>
+      )}
 
-      <p className="mt-3 text-xs leading-relaxed text-[var(--bw-text-muted)]">
-        {city.pollen.advisory}
-      </p>
+      <p className="mt-3 text-xs leading-relaxed text-[var(--bw-text-muted)]">{pollen.advisory}</p>
     </article>
   );
 }
 
 function WindCompassCard({
-  city,
+  observation,
   units,
 }: {
-  readonly city: CityWeather;
+  readonly observation: LiveWeatherObservation;
   readonly units: UnitPrefs;
 }) {
-  const compass = degreesToCompass(city.windDeg);
-  const beaufort = getBeaufortDescriptor(city.windKmh);
+  const compass = degreesToCompass(observation.windDeg);
+  const beaufort = getBeaufortDescriptor(observation.windKmh);
 
   return (
     <article aria-label="Wind Compass Rose" className="bw-glass-card rounded-3xl p-5">
@@ -284,7 +307,7 @@ function WindCompassCard({
         <svg
           viewBox="0 0 120 120"
           role="img"
-          aria-label={`Wind compass bearing ${compass} (${city.windDeg} degrees)`}
+          aria-label={`Wind compass bearing ${compass} (${observation.windDeg} degrees)`}
           className="h-28 w-28 shrink-0"
         >
           <circle
@@ -338,8 +361,7 @@ function WindCompassCard({
             W
           </text>
 
-          {/* Rotating Direction Arrow */}
-          <g transform={`rotate(${city.windDeg} 60 60)`}>
+          <g transform={`rotate(${observation.windDeg} 60 60)`}>
             <line
               x1="60"
               y1="92"
@@ -358,32 +380,32 @@ function WindCompassCard({
           <div>
             <div className="text-[11px] text-[var(--bw-text-muted)]">Sustained</div>
             <div className="bw-tabular text-base font-bold text-[var(--bw-text)]">
-              {formatWind(city.windKmh, units.wind)}
+              {formatWind(observation.windKmh, units.wind)}
             </div>
           </div>
           <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-[11px]">
             <div>
               <span className="text-[var(--bw-text-muted)]">Gusts</span>
               <div className="bw-tabular font-semibold text-[var(--bw-text-secondary)]">
-                {formatWind(city.windGustKmh, units.wind)}
+                {formatWind(observation.windGustKmh, units.wind)}
               </div>
             </div>
             <div>
               <span className="text-[var(--bw-text-muted)]">Bearing</span>
               <div className="bw-tabular font-semibold text-[var(--bw-text-secondary)]">
-                {compass} ({city.windDeg}°)
+                {compass} ({observation.windDeg}°)
               </div>
             </div>
             <div>
               <span className="text-[var(--bw-text-muted)]">Pressure</span>
               <div className="bw-tabular font-semibold text-[var(--bw-text-secondary)]">
-                {formatPressure(city.pressureHpa, units.pressure)}
+                {formatPressure(observation.pressureHpa, units.pressure)}
               </div>
             </div>
             <div>
               <span className="text-[var(--bw-text-muted)]">Dew Point</span>
               <div className="bw-tabular font-semibold text-[var(--bw-text-secondary)]">
-                {formatTemp(city.dewPointC, units.temp)}
+                {formatTemp(observation.dewPointC, units.temp)}
               </div>
             </div>
           </div>
@@ -393,10 +415,10 @@ function WindCompassCard({
   );
 }
 
-function AstronomyArcCard({ city }: { readonly city: CityWeather }) {
-  const daylight = computeDaylightProgress(city.astronomy);
-  const moon = describeMoonPhase(city.astronomy.moonPhaseFraction);
-  const moonLitOffset = Math.cos(city.astronomy.moonPhaseFraction * Math.PI * 2);
+function AstronomyArcCard({ observation }: { readonly observation: LiveWeatherObservation }) {
+  const daylight = computeDaylightProgress(observation.astronomy);
+  const moon = describeMoonPhase(observation.astronomy.moonPhaseFraction);
+  const moonLitOffset = Math.cos(observation.astronomy.moonPhaseFraction * Math.PI * 2);
 
   return (
     <article
@@ -410,12 +432,11 @@ function AstronomyArcCard({ city }: { readonly city: CityWeather }) {
           </h3>
           <p className="mt-0.5 text-xs text-[var(--bw-text-muted)]">
             Daylight {daylight.formattedDaylight} · {daylight.formattedRemaining} · Evening Golden
-            Hour {city.astronomy.goldenHourEvening}
+            Hour {observation.astronomy.goldenHourEvening}
           </p>
         </div>
 
         <div className="bw-glass-subtle flex items-center gap-2.5 rounded-2xl px-3 py-1.5 text-xs">
-          {/* Pure SVG Lunar Phase Disc */}
           <svg
             viewBox="0 0 32 32"
             role="img"
@@ -433,7 +454,7 @@ function AstronomyArcCard({ city }: { readonly city: CityWeather }) {
               cy="16"
               rx={Math.abs(moonLitOffset) * 12}
               ry="12"
-              fill={city.astronomy.moonPhaseFraction < 0.5 ? '#F8FAFC' : '#1E293B'}
+              fill={observation.astronomy.moonPhaseFraction < 0.5 ? '#F8FAFC' : '#1E293B'}
               fillOpacity="0.85"
             />
           </svg>
@@ -450,7 +471,7 @@ function AstronomyArcCard({ city }: { readonly city: CityWeather }) {
         data-testid="bw-sun-arc-svg"
         viewBox="0 0 320 132"
         role="img"
-        aria-label={`Sun horizon trajectory: sunrise ${city.astronomy.sunriseTime}, sunset ${city.astronomy.sunsetTime}, daylight progress ${Math.round(daylight.progress * 100)}%`}
+        aria-label={`Sun horizon trajectory: sunrise ${observation.astronomy.sunriseTime}, sunset ${observation.astronomy.sunsetTime}, daylight progress ${Math.round(daylight.progress * 100)}%`}
         className="mt-3 h-36 w-full"
       >
         <defs>
@@ -464,7 +485,6 @@ function AstronomyArcCard({ city }: { readonly city: CityWeather }) {
           </clipPath>
         </defs>
 
-        {/* Horizon line */}
         <line
           x1="12"
           y1="104"
@@ -474,8 +494,6 @@ function AstronomyArcCard({ city }: { readonly city: CityWeather }) {
           strokeOpacity="0.22"
           strokeWidth="1.5"
         />
-
-        {/* Full solar dashed track */}
         <path
           d="M 24 104 Q 160 -46 296 104"
           fill="none"
@@ -484,8 +502,6 @@ function AstronomyArcCard({ city }: { readonly city: CityWeather }) {
           strokeWidth="2.5"
           strokeDasharray="4 4"
         />
-
-        {/* Elapsed sunlit arc */}
         {daylight.progress > 0 && (
           <path
             d="M 24 104 Q 160 -46 296 104"
@@ -496,12 +512,8 @@ function AstronomyArcCard({ city }: { readonly city: CityWeather }) {
             clipPath="url(#bw-daylight-clip)"
           />
         )}
-
-        {/* Sunrise & Sunset Horizon Nodes */}
         <circle cx="24" cy="104" r="4" fill="#F59E0B" />
         <circle cx="296" cy="104" r="4" fill="#FB7185" />
-
-        {/* Live Solar Orb */}
         <circle
           cx={daylight.sunX}
           cy={daylight.sunY}
@@ -517,10 +529,8 @@ function AstronomyArcCard({ city }: { readonly city: CityWeather }) {
           stroke="#FFFFFF"
           strokeWidth="2"
         />
-
-        {/* Time labels */}
         <text x="24" y="124" textAnchor="start" fontSize="10.5" fontWeight="600" fill="var(--bw-text)">
-          Sunrise {city.astronomy.sunriseTime}
+          Sunrise {observation.astronomy.sunriseTime}
         </text>
         <text
           x="160"
@@ -530,27 +540,27 @@ function AstronomyArcCard({ city }: { readonly city: CityWeather }) {
           fontWeight="600"
           fill="var(--bw-text-muted)"
         >
-          {Math.round(daylight.progress * 100)}% daylight · Now {city.astronomy.currentTime}
+          {Math.round(daylight.progress * 100)}% daylight · Now {observation.astronomy.currentTime}
         </text>
         <text x="296" y="124" textAnchor="end" fontSize="10.5" fontWeight="600" fill="var(--bw-text)">
-          Sunset {city.astronomy.sunsetTime}
+          Sunset {observation.astronomy.sunsetTime}
         </text>
       </svg>
     </article>
   );
 }
 
-export function AtmosphericMetricsGrid({ city, units }: AtmosphericMetricsGridProps) {
+export function AtmosphericMetricsGrid({ observation, units }: AtmosphericMetricsGridProps) {
   return (
     <section
       aria-label="Detailed Atmospheric Metrics"
       className="grid grid-cols-1 gap-4 md:grid-cols-2"
     >
-      <AirQualityCard city={city} />
-      <UvIndexCard city={city} />
-      <PollenCard city={city} />
-      <WindCompassCard city={city} units={units} />
-      <AstronomyArcCard city={city} />
+      <AirQualityCard observation={observation} />
+      <UvIndexCard observation={observation} />
+      <PollenCard observation={observation} />
+      <WindCompassCard observation={observation} units={units} />
+      <AstronomyArcCard observation={observation} />
     </section>
   );
 }

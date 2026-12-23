@@ -11,11 +11,11 @@ surface_tone: auto
 access_mode: guest-preview
 locales:
   en:
-    display_name: Breezy Weather
-    summary: Serene local-first meteorological observatory with dynamic sky themes, 24h temp/rain curves, 10-day ranges, AQI/UV/pollen/wind/sun-moon SVG charts, optional Open-Meteo sync, JSON/CSV logs, forecast integration, and an on-demand AI Weather Planner.
+    display_name: Breezy Weather (Open-Meteo)
+    summary: Independent Nimi Open-Meteo weather client (distinct from official Android Breezy Weather) with keyless geocoding, live 24h/7-day forecasts, AQI, visible UTC timestamps, JSON/CSV logs, and AI Outdoor Planner.
   zh:
-    display_name: Breezy Weather 微风天气
-    summary: 静谧的本地优先气象观测站，内置动态晴雨天空主题、24 小时温雨曲线、10 天温差预报、空气质量/紫外线/花粉/风向与日月地平线弧、可选 Open-Meteo 实时同步、JSON/CSV 日志、跨应用预报集成及按需 AI 户外规划助手。
+    display_name: 微风天气 (Open-Meteo 实时版)
+    summary: 基于 Open-Meteo 的独立 Nimi 桌面与网页天气客户端（区别于原版 Android Breezy Weather），提供免密钥城市检索、实时 24 小时与 7 天预报、空气质量、显式同步时间戳、JSON/CSV 日志与按需 AI 户外规划。
 app_access:
   - runtime.consume
   - integration.provide
@@ -23,7 +23,7 @@ ai_slots:
   - slot_id: weather_planner
     capability_contract: text.generate
     label: AI Outdoor & Weather Planner
-    description: Reviews your city's 24h forecast, 10-day outlook, AQI, UV, wind, pollen, and golden hour to build outdoor dry-window schedules, clothing layers, and gear checklists on demand.
+    description: Reviews your selected location's live Open-Meteo 24h forecast, 7-day outlook, AQI, UV, wind, and golden hour to build outdoor dry-window schedules, clothing layers, and gear checklists on demand.
     required: true
 remote_access:
   mode: direct
@@ -64,7 +64,7 @@ safety_profile:
         export_visible_marking: absent
         machine_readable_marking: absent
   data_practices:
-    publisher_direct_external_network: false
+    publisher_direct_external_network: true
     telemetry: []
     third_party_account: none
     user_content_sharing: none

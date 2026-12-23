@@ -38,6 +38,7 @@ export function AlertsAndPlansPanel({
   onOpenAiPlanner,
 }: AlertsAndPlansPanelProps) {
   const [newGearText, setNewGearText] = useState('');
+  const alerts = city.observation?.alerts ?? [];
 
   const handleAddChecklist = (e: React.FormEvent) => {
     e.preventDefault();
@@ -48,27 +49,32 @@ export function AlertsAndPlansPanel({
   };
 
   return (
-    <section aria-label="Alerts, Trip Plans and Packing Checklist" className="space-y-4">
-      {/* Weather Alerts Card */}
+    <section aria-label="Advisories, Trip Plans and Packing Checklist" className="space-y-4">
       <div className="bw-glass-card rounded-3xl p-5">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <AlertTriangle className="h-4 w-4 text-amber-500" />
             <h2 className="text-sm font-semibold text-[var(--bw-text)]">
-              Weather Alerts ({city.alerts.length})
+              Threshold Advisories ({alerts.length})
             </h2>
           </div>
           <span className="text-[11px] text-[var(--bw-text-muted)]">{city.name}</span>
         </div>
 
-        {city.alerts.length === 0 ? (
+        {!city.observation ? (
+          <div className="mt-3 rounded-2xl bg-slate-500/10 px-3.5 py-2.5 text-xs text-[var(--bw-text-muted)]">
+            Sync live Open-Meteo telemetry to compute threshold advisories for {city.name}.
+          </div>
+        ) : alerts.length === 0 ? (
           <div className="mt-3 flex items-center gap-2 rounded-2xl bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-700 dark:text-emerald-200">
             <CheckCircle2 className="h-4 w-4 shrink-0" />
-            <span>No severe weather advisories active for {city.name}.</span>
+            <span>
+              No threshold weather advisories triggered by live Open-Meteo telemetry for {city.name}.
+            </span>
           </div>
         ) : (
           <div className="mt-3 space-y-2.5">
-            {city.alerts.map((alert) => {
+            {alerts.map((alert) => {
               const badgeColor =
                 alert.severity === 'warning'
                   ? 'bg-rose-500/20 text-rose-700 dark:text-rose-200'
@@ -114,7 +120,6 @@ export function AlertsAndPlansPanel({
         )}
       </div>
 
-      {/* Saved Trip Plans for Active City */}
       <div className="bw-glass-card rounded-3xl p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -137,8 +142,8 @@ export function AlertsAndPlansPanel({
 
         {cityPlans.length === 0 ? (
           <div className="mt-3 rounded-2xl border border-dashed border-slate-400/35 px-4 py-5 text-center text-xs text-[var(--bw-text-muted)]">
-            No saved outdoor trip plans for {city.name} yet. Open the AI Weather Planner to create
-            a dry-window schedule and gear checklist.
+            No saved outdoor trip plans for {city.name} yet. Open the AI Weather Planner once live
+            Open-Meteo data is synced.
           </div>
         ) : (
           <div className="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-2">
@@ -235,7 +240,6 @@ export function AlertsAndPlansPanel({
         )}
       </div>
 
-      {/* Personal Weather Packing Checklist */}
       <div className="bw-glass-card rounded-3xl p-5">
         <div className="flex items-center gap-2">
           <Backpack className="h-4 w-4 text-[var(--bw-accent-strong)]" />

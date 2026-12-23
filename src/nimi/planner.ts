@@ -12,8 +12,9 @@ import {
   getPollenLevelLabel,
   getUvTier,
 } from '@/core/weather';
-import type { CityWeather, UnitPrefs } from '@/core/types';
+import type { CityWeather, LiveWeatherObservation, UnitPrefs } from '@/core/types';
 import {
+  getAccountEpoch,
   guardNimiRuntime,
   isNimiConnectionRequiredResult,
   registerActiveNimiOperation,
@@ -56,10 +57,6 @@ function tryParseJson(candidate: string): unknown | null {
   }
 }
 
-/**
- * Extracts a JSON object from model output, supporting fenced ```json blocks,
- * generic fences, bare JSON, and balanced braces surrounded by prose.
- */
 export function extractFencedJson(rawText: string): unknown | null {
   const trimmed = rawText.trim();
   if (!trimmed) return null;
@@ -124,24 +121,27 @@ export function extractFencedJson(rawText: string): unknown | null {
 
 export function buildWeatherPlanMessages(input: {
   readonly city: CityWeather;
+  readonly observation: LiveWeatherObservation;
   readonly units: UnitPrefs;
   readonly userPrompt: string;
 }): readonly NimiLocalAppTextMessage[] {
-  const { city, units } = input;
-  const aqiTier = getAqiTier(city.aqi.aqi);
-  const uvTier = getUvTier(city.uvIndex);
+  const { city, observation: obs, units } = input;
+  const aqiText = obs.aqi
+    ? `${obs.aqi.aqi} (${getAqiTier(obs.aqi.aqi).level}) — PM2.5 ${obs.aqi.pm25}, PM10 ${obs.aqi.pm10}, O3 ${obs.aqi.o3}, NO2 ${obs.aqi.no2}`
+    : 'Unavailable';
+  const uvTier = getUvTier(obs.uvIndex);
 
   const systemPrompt = [
-    'You are Breezy Weather AI Outdoor & Weather Planner.',
-    'Analyze the live meteorological data (24-hour forecast, 10-day trend, AQI, UV index, wind, pollen, golden hour, and alerts) for the requested outdoor activity or commute.',
+    'You are the AI Outdoor & Weather Planner for Breezy Weather (Nimi Open-Meteo Edition).',
+    'Analyze the live Open-Meteo meteorological data (24-hour forecast, 7-day trend, AQI, UV index, wind, pollen, golden hour, and threshold advisories) for the requested outdoor activity or travel plan.',
     'Respond ONLY with valid JSON matching this exact schema:',
-    '{"planTitle":"Concise plan title","bestWindow":"Specific dry time window with timezone/context","weatherSummary":"2-sentence forecast summary for the window","clothingLayers":["Base layer","Mid or outer layer"],"gearChecklist":["Practical gear item 1","Practical gear item 2"],"cautions":["Specific weather, UV, pollen, wind, or AQI caution"]}',
+    '{"planTitle":"Concise plan title","bestWindow":"Specific dry time window with timezone/context","weatherSummary":"2-sentence forecast summary for the window","clothingLayers":["Base layer","Mid or outer layer"],"gearChecklist":["Practical gear item 1","Practical gear item 2"],"cautions":["Specific weather, UV, wind, or AQI caution"]}',
     'Rules:',
-    '- Ground all timing, temperatures, wind, rain risk, and cautions in the provided city forecast.',
+    '- Ground all timing, temperatures, wind, rain risk, and cautions strictly in the provided live Open-Meteo observation.',
     '- Provide 2–4 clothingLayers, 3–5 gearChecklist items, and 1–3 concise cautions.',
   ].join('\n');
 
-  const hourlySummary = city.hourly
+  const hourlySummary = obs.hourly
     .slice(0, 12)
     .map(
       (h) =>
@@ -149,7 +149,7 @@ export function buildWeatherPlanMessages(input: {
     )
     .join('\n');
 
-  const dailySummary = city.daily
+  const dailySummary = obs.daily
     .slice(0, 5)
     .map(
       (d) =>
@@ -158,20 +158,24 @@ export function buildWeatherPlanMessages(input: {
     .join('\n');
 
   const alertsBlock =
-    city.alerts.length > 0
-      ? city.alerts.map((a) => `- [${a.severity.toUpperCase()}] ${a.title}: ${a.headline}`).join('\n')
+    obs.alerts.length > 0
+      ? obs.alerts.map((a) => `- [${a.severity.toUpperCase()}] ${a.title}: ${a.headline}`).join('\n')
       : '- None active';
 
+  const pollenSummary = obs.pollen.available
+    ? `Tree ${getPollenLevelLabel(obs.pollen.tree)}, Grass ${getPollenLevelLabel(obs.pollen.grass)}, Weed ${getPollenLevelLabel(obs.pollen.weed)} (${obs.pollen.dominantSource})`
+    : 'Not published by Open-Meteo for this region';
+
   const userText = [
-    `City: ${city.name}, ${city.region}, ${city.country} (${city.localTimeLabel})`,
-    `Current: ${city.conditionLabel}, ${formatTemp(city.currentTempC, units.temp)} (feels like ${formatTemp(city.feelsLikeC, units.temp)}), humidity ${city.humidity}%, pressure ${formatPressure(city.pressureHpa, units.pressure)}`,
-    `Wind: ${formatWind(city.windKmh, units.wind)} ${degreesToCompass(city.windDeg)} (gusts ${formatWind(city.windGustKmh, units.wind)})`,
-    `AQI: ${city.aqi.aqi} (${aqiTier.level}) — PM2.5 ${city.aqi.pm25}, PM10 ${city.aqi.pm10}, O3 ${city.aqi.o3}, NO2 ${city.aqi.no2}`,
-    `UV Index: ${city.uvIndex} (${uvTier.level})`,
-    `Pollen: Tree ${getPollenLevelLabel(city.pollen.tree)}, Grass ${getPollenLevelLabel(city.pollen.grass)}, Weed ${getPollenLevelLabel(city.pollen.weed)}, Mold ${getPollenLevelLabel(city.pollen.mold)} (${city.pollen.dominantSource})`,
-    `Astronomy: Sunrise ${city.astronomy.sunriseTime}, Sunset ${city.astronomy.sunsetTime}, Evening Golden Hour ${city.astronomy.goldenHourEvening}, Moon ${city.astronomy.moonPhaseName} (${city.astronomy.moonIllumination}%)`,
+    `Location: ${city.name}${city.region ? `, ${city.region}` : ''}${city.country ? `, ${city.country}` : ''} (${obs.localTimeLabel} · synced ${obs.lastSyncedIso} via Open-Meteo)`,
+    `Current: ${obs.conditionLabel}, ${formatTemp(obs.currentTempC, units.temp)} (feels like ${formatTemp(obs.feelsLikeC, units.temp)}), humidity ${obs.humidity}%, pressure ${formatPressure(obs.pressureHpa, units.pressure)}`,
+    `Wind: ${formatWind(obs.windKmh, units.wind)} ${degreesToCompass(obs.windDeg)} (gusts ${formatWind(obs.windGustKmh, units.wind)})`,
+    `AQI: ${aqiText}`,
+    `UV Index: ${obs.uvIndex} (${uvTier.level})`,
+    `Pollen: ${pollenSummary}`,
+    `Astronomy: Sunrise ${obs.astronomy.sunriseTime}, Sunset ${obs.astronomy.sunsetTime}, Evening Golden Hour ${obs.astronomy.goldenHourEvening}, Moon ${obs.astronomy.moonPhaseName} (${obs.astronomy.moonIllumination}%)`,
     '',
-    'Active Alerts:',
+    'Threshold Advisories:',
     alertsBlock,
     '',
     'Next 12 Hours:',
@@ -199,7 +203,8 @@ function normalizeStringList(raw: unknown, maxItems: number): string[] {
 
 export function parseWeatherPlanResponse(
   rawModelOutput: string,
-  city: Pick<CityWeather, 'name' | 'conditionLabel' | 'astronomy'>,
+  city: Pick<CityWeather, 'name'>,
+  observation: Pick<LiveWeatherObservation, 'conditionLabel' | 'astronomy'>,
 ): WeatherPlanDraft | null {
   const parsed = extractFencedJson(rawModelOutput);
 
@@ -212,11 +217,11 @@ export function parseWeatherPlanResponse(
     const bestWindow =
       typeof obj.bestWindow === 'string' && obj.bestWindow.trim()
         ? obj.bestWindow.trim()
-        : `Golden Hour (${city.astronomy.goldenHourEvening})`;
+        : `Golden Hour (${observation.astronomy.goldenHourEvening})`;
     const weatherSummary =
       typeof obj.weatherSummary === 'string' && obj.weatherSummary.trim()
         ? obj.weatherSummary.trim()
-        : `${city.conditionLabel} conditions expected across the planned window in ${city.name}.`;
+        : `${observation.conditionLabel} conditions expected across the planned window in ${city.name}.`;
 
     const clothingLayers = normalizeStringList(
       obj.clothingLayers ?? obj.clothing ?? obj.layers,
@@ -239,12 +244,11 @@ export function parseWeatherPlanResponse(
       cautions:
         cautions.length > 0
           ? cautions
-          : ['Recheck hourly wind and rain progression shortly before departure.'],
+          : ['Recheck live Open-Meteo hourly wind and rain progression shortly before departure.'],
       rawText: rawModelOutput.trim(),
     };
   }
 
-  // Fallback parser for clean non-JSON prose output
   const trimmed = rawModelOutput.trim();
   if (!trimmed) return null;
 
@@ -262,7 +266,7 @@ export function parseWeatherPlanResponse(
 
   return {
     planTitle: `${city.name} Outdoor Plan`,
-    bestWindow: `Golden Hour (${city.astronomy.goldenHourEvening})`,
+    bestWindow: `Golden Hour (${observation.astronomy.goldenHourEvening})`,
     weatherSummary: firstProse,
     clothingLayers:
       bullets.slice(0, 2).length > 0
@@ -272,7 +276,7 @@ export function parseWeatherPlanResponse(
       bullets.slice(2, 5).length > 0
         ? bullets.slice(2, 5)
         : ['Sunglasses', 'Compact umbrella', 'Water bottle'],
-    cautions: ['Generated from free-form text; confirm local alerts before heading out.'],
+    cautions: ['Generated from free-form text; confirm live forecasts before heading out.'],
     rawText: trimmed,
   };
 }
@@ -285,12 +289,26 @@ export async function streamWeatherPlan(input: {
   readonly onDelta?: (delta: string, accumulated: string) => void;
   readonly requireRuntimeFn?: RequireRuntimeFn;
 }): Promise<PlannerStreamResult> {
+  if (!input.city.observation) {
+    return {
+      status: 'failed',
+      message: `Sync live Open-Meteo weather for ${input.city.name} before generating an AI outdoor plan.`,
+      partialText: '',
+    };
+  }
+  const observation = input.city.observation;
+  const startEpoch = getAccountEpoch();
   const guardFn = input.requireRuntimeFn ?? guardNimiRuntime;
   const guard = await guardFn({
     feature: 'AI Weather Planner',
+    action: 'ai',
     slotId: WEATHER_PLANNER_SLOT_ID,
     ...(input.signal ? { signal: input.signal } : {}),
   });
+
+  if (startEpoch !== getAccountEpoch()) {
+    return { status: 'cancelled', partialText: '' };
+  }
 
   if (isNimiConnectionRequiredResult(guard) || !guard.ok) {
     return { status: 'connection-required', blocked: guard };
@@ -323,6 +341,7 @@ export async function streamWeatherPlan(input: {
       messages: [
         ...buildWeatherPlanMessages({
           city: input.city,
+          observation,
           units: input.units,
           userPrompt: input.userPrompt,
         }),
@@ -332,16 +351,16 @@ export async function streamWeatherPlan(input: {
     };
 
     const stream = await scope.client.ai.text.streamTurn(turnInput);
-    streamCancel = () => stream.cancel();
+    streamCancel = () => Promise.resolve(stream.cancel());
 
-    if (cancelled || scope.signal.aborted || input.signal?.aborted) {
-      await stream.cancel().catch(() => undefined);
+    if (cancelled || startEpoch !== getAccountEpoch() || scope.signal.aborted || input.signal?.aborted) {
+      await Promise.resolve(stream.cancel()).catch(() => undefined);
       return { status: 'cancelled', partialText: accumulated };
     }
 
     for await (const event of stream as AsyncIterable<NimiLocalAppTextTurnEvent>) {
-      if (cancelled || scope.signal.aborted || input.signal?.aborted) {
-        await stream.cancel().catch(() => undefined);
+      if (cancelled || startEpoch !== getAccountEpoch() || scope.signal.aborted || input.signal?.aborted) {
+        await Promise.resolve(stream.cancel()).catch(() => undefined);
         return { status: 'cancelled', partialText: accumulated };
       }
 
@@ -360,11 +379,11 @@ export async function streamWeatherPlan(input: {
       }
     }
 
-    if (!sawTerminal && cancelled) {
+    if (startEpoch !== getAccountEpoch() || (!sawTerminal && cancelled)) {
       return { status: 'cancelled', partialText: accumulated };
     }
 
-    const parsed = parseWeatherPlanResponse(accumulated, input.city);
+    const parsed = parseWeatherPlanResponse(accumulated, input.city, observation);
     if (!parsed) {
       return {
         status: 'failed',
@@ -375,7 +394,7 @@ export async function streamWeatherPlan(input: {
 
     return { status: 'completed', data: parsed };
   } catch (error) {
-    if (cancelled || scope.signal.aborted || input.signal?.aborted) {
+    if (cancelled || startEpoch !== getAccountEpoch() || scope.signal.aborted || input.signal?.aborted) {
       return { status: 'cancelled', partialText: accumulated };
     }
     if (isNimiConnectionRequiredResult(error)) {

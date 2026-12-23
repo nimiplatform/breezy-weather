@@ -47,6 +47,8 @@ export function AiPlannerDrawer({
     };
   }, []);
 
+  const obs = city.observation;
+
   const handleLoadSample = () => {
     setErrorMessage(null);
     setSavedFeedback(false);
@@ -88,7 +90,6 @@ export function AiPlannerDrawer({
     } else if (outcome.status === 'failed') {
       setErrorMessage(outcome.message);
     }
-    // connection-required and cancelled exit cleanly; <nimi-shell> handles guidance.
   };
 
   const handleSave = () => {
@@ -97,16 +98,12 @@ export function AiPlannerDrawer({
     setSavedFeedback(true);
   };
 
-  const aqiTier = getAqiTier(city.aqi.aqi);
-  const uvTier = getUvTier(city.uvIndex);
-
   return (
     <aside
       data-testid="bw-ai-drawer"
       aria-label="AI Outdoor and Weather Planner"
       className="fixed inset-y-0 right-0 z-30 flex w-full max-w-md flex-col border-l border-[var(--bw-drawer-border)] bg-[var(--bw-drawer-bg)] text-[var(--bw-text)] shadow-2xl"
     >
-      {/* Header */}
       <div className="flex items-start justify-between gap-3 border-b border-[var(--bw-drawer-border)] px-4 py-3.5">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
@@ -116,8 +113,8 @@ export function AiPlannerDrawer({
             </h2>
           </div>
           <p className="mt-0.5 text-xs text-[var(--bw-text-muted)]">
-            On-demand dry windows, clothing layers &amp; gear checklists grounded in live city
-            meteorology.
+            On-demand dry windows, clothing layers &amp; gear checklists grounded in live Open-Meteo
+            observations.
           </p>
         </div>
         <button
@@ -130,37 +127,45 @@ export function AiPlannerDrawer({
         </button>
       </div>
 
-      {/* Model Pill — mounted EXCLUSIVELY inside the on-demand AI drawer */}
       <div className="flex items-center justify-between gap-2 border-b border-[var(--bw-drawer-border)] bg-slate-500/5 px-4 py-2">
         <span className="text-[11px] font-medium text-[var(--bw-text-muted)]">Model</span>
         <nimi-model-pill slot-id={WEATHER_PLANNER_SLOT_ID}></nimi-model-pill>
       </div>
 
-      {/* Body */}
       <div className="flex-1 space-y-4 overflow-y-auto p-4">
-        {/* Live City Context Summary */}
         <div className="rounded-2xl border border-[var(--bw-drawer-border)] bg-slate-500/5 p-3">
-          <div className="flex items-center justify-between text-[11px] font-semibold text-[var(--bw-accent-strong)]">
-            <span>Active Observatory Context</span>
-            <span>{city.localTimeLabel}</span>
-          </div>
-          <div className="mt-1 text-xs font-bold text-[var(--bw-text)]">
-            {city.name}, {city.country} · {formatTemp(city.currentTempC, units.temp)} ·{' '}
-            {city.conditionLabel}
-          </div>
-          <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-[var(--bw-text-muted)]">
-            <span>Wind {formatWind(city.windKmh, units.wind)}</span>
-            <span>
-              AQI {city.aqi.aqi} ({aqiTier.level})
-            </span>
-            <span>
-              UV {city.uvIndex.toFixed(1)} ({uvTier.level})
-            </span>
-            <span>Golden Hour {city.astronomy.goldenHourEvening}</span>
-          </div>
+          {obs ? (
+            <>
+              <div className="flex items-center justify-between text-[11px] font-semibold text-[var(--bw-accent-strong)]">
+                <span>Live Open-Meteo Context</span>
+                <span>{obs.lastSyncedIso}</span>
+              </div>
+              <div className="mt-1 text-xs font-bold text-[var(--bw-text)]">
+                {city.name}
+                {city.country ? `, ${city.country}` : ''} · {formatTemp(obs.currentTempC, units.temp)} ·{' '}
+                {obs.conditionLabel}
+              </div>
+              <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-[var(--bw-text-muted)]">
+                <span>Wind {formatWind(obs.windKmh, units.wind)}</span>
+                {obs.aqi && (
+                  <span>
+                    AQI {obs.aqi.aqi} ({getAqiTier(obs.aqi.aqi).level})
+                  </span>
+                )}
+                <span>
+                  UV {obs.uvIndex.toFixed(1)} ({getUvTier(obs.uvIndex).level})
+                </span>
+                <span>Golden Hour {obs.astronomy.goldenHourEvening}</span>
+              </div>
+            </>
+          ) : (
+            <div className="text-xs text-amber-700 dark:text-amber-300">
+              No live Open-Meteo observation is loaded for {city.name} yet. Sync Open-Meteo first to
+              generate a grounded outdoor plan.
+            </div>
+          )}
         </div>
 
-        {/* Prompt Input */}
         <div className="space-y-1.5">
           <div className="flex items-center justify-between">
             <label
@@ -190,12 +195,11 @@ export function AiPlannerDrawer({
           />
         </div>
 
-        {/* Action Buttons */}
         <div className="flex items-center gap-2">
           <button
             type="button"
             data-testid="bw-ai-generate-btn"
-            disabled={streaming}
+            disabled={streaming || !obs}
             onClick={() => void handleGenerate()}
             className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[var(--bw-accent)] px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-[var(--bw-accent-strong)] disabled:opacity-50"
           >
@@ -224,7 +228,6 @@ export function AiPlannerDrawer({
           )}
         </div>
 
-        {/* Error Box */}
         {errorMessage && (
           <div
             data-testid="bw-ai-error"
@@ -235,7 +238,6 @@ export function AiPlannerDrawer({
           </div>
         )}
 
-        {/* Live Stream Preview */}
         {streaming && streamPreview && (
           <div className="rounded-2xl border border-[var(--bw-drawer-border)] bg-slate-500/5 p-3">
             <div className="mb-1 text-[11px] font-semibold text-[var(--bw-text-muted)]">
@@ -247,7 +249,6 @@ export function AiPlannerDrawer({
           </div>
         )}
 
-        {/* Structured AI Plan Card */}
         {planResult && (
           <div className="space-y-3 rounded-2xl border border-[var(--bw-drawer-border)] bg-slate-500/5 p-4">
             <div>
@@ -313,8 +314,8 @@ export function AiPlannerDrawer({
         )}
 
         <p className="text-[11px] leading-relaxed text-[var(--bw-text-muted)]">
-          AI suggestions come from your configured Nimi model — verify active severe-weather
-          advisories before departing.
+          AI suggestions come from your configured Nimi model — verify official meteorological
+          warnings before departing.
         </p>
       </div>
     </aside>

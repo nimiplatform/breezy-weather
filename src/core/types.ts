@@ -59,10 +59,10 @@ export interface AirQuality {
 }
 
 export interface PollenProfile {
+  readonly available: boolean;
   readonly tree: number;
   readonly grass: number;
   readonly weed: number;
-  readonly mold: number;
   readonly dominantSource: string;
   readonly advisory: string;
 }
@@ -109,13 +109,7 @@ export interface SavedTripPlan {
   readonly source: 'ai' | 'manual';
 }
 
-export interface CityWeather {
-  readonly id: string;
-  readonly name: string;
-  readonly region: string;
-  readonly country: string;
-  readonly latitude: number;
-  readonly longitude: number;
+export interface LiveWeatherObservation {
   readonly timezone: string;
   readonly localTimeLabel: string;
   readonly isNight: boolean;
@@ -126,20 +120,45 @@ export interface CityWeather {
   readonly dewPointC: number;
   readonly humidity: number;
   readonly pressureHpa: number;
-  readonly visibilityKm: number;
+  readonly visibilityKm: number | null;
   readonly cloudCover: number;
   readonly windKmh: number;
   readonly windGustKmh: number;
   readonly windDeg: number;
   readonly uvIndex: number;
-  readonly aqi: AirQuality;
+  readonly aqi: AirQuality | null;
   readonly pollen: PollenProfile;
   readonly astronomy: Astronomy;
   readonly hourly: readonly HourlyPoint[];
   readonly daily: readonly DailyForecast[];
   readonly alerts: readonly WeatherAlert[];
-  readonly dataSource: 'offline-observatory' | 'open-meteo';
+  readonly dataSource: 'open-meteo';
   readonly lastSyncedIso: string;
+}
+
+export type CitySyncStatus = 'pending' | 'live' | 'error';
+
+export interface CityWeather {
+  readonly id: string;
+  readonly name: string;
+  readonly region: string;
+  readonly country: string;
+  readonly latitude: number;
+  readonly longitude: number;
+  readonly timezone: string;
+  readonly syncStatus: CitySyncStatus;
+  readonly lastError: string | null;
+  readonly observation: LiveWeatherObservation | null;
+}
+
+export interface GeocodingLocationResult {
+  readonly id: number;
+  readonly name: string;
+  readonly region: string;
+  readonly country: string;
+  readonly latitude: number;
+  readonly longitude: number;
+  readonly timezone: string;
 }
 
 export interface BreezyWeatherState {
