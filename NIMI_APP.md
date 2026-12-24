@@ -26,4 +26,4 @@
 ## Limitations & Help
 
 - Severe weather advisories shown in the app are threshold-based notices derived from live Open-Meteo telemetry (thunderstorm WMO codes, high wind gusts, high UV, or elevated AQI) and do not replace official national meteorological agency alerts.
-- Report issues at <https://github.com/nimiplatform/breezy-weather/issues>.
+- Report issues at [Nimi Issues](https://github.com/nimiplatform/nimi/issues).

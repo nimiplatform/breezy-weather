@@ -1,3 +1,9 @@
+> **Independent Nimi adaptation** of [breezy-weather/breezy-weather](https://github.com/breezy-weather/breezy-weather)
+>
+> Nimi maintains this unofficial fork. No upstream endorsement is implied. [Report issues with this version to Nimi](https://github.com/nimiplatform/nimi/issues).
+>
+> Upstream maintainers are welcome to take over the integration. We honor requests to remove it even when the license allows continued use. [Adaptation policy](https://github.com/nimiplatform/nimi/blob/main/OPEN_SOURCE_ADAPTATIONS.md) · [ecosystem@nimi.ai](mailto:ecosystem@nimi.ai)
+
 # Breezy Weather (Nimi App Adaptation)
 
 A serene, local-first meteorological observatory adapted for the Nimi v2 platform (`managed-web` + `web`), inspired by [Breezy Weather](https://github.com/breezy-weather/breezy-weather) (upstream baseline commit `a4de325`, licensed under LGPL-3.0).
